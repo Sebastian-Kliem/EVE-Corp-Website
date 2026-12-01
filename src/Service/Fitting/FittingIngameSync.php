@@ -143,6 +143,9 @@ class FittingIngameSync
         if ($copy === null) {
             $description = trim((string) ($ingameFit['description'] ?? ''));
             $fitting = $this->library->findOrCreateFromContent($shipTypeId, $items, $ingameName, $description !== '' ? $description : null, $character->getUser(), $created);
+            if ($created === true) {
+                $fitting->setImported(true);
+            }
             $copy = new FittingIngameCopy($fitting, $character, (int) $ingameFit['fitting_id']);
             $fitting->getIngameCopies()->add($copy);
             $this->entityManager->persist($copy);

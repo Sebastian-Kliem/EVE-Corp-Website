@@ -5,17 +5,19 @@ namespace App\Service\Cron;
 use App\Entity\EveCharacter;
 use App\Service\Esi\EsiMissingScopeException;
 use App\Service\Fitting\FittingIngameSync;
+use App\Service\Fitting\FittingSharingConsent;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
 
 /**
- * Imports the personal in-game fittings of all characters into the fitting library.
+ * Imports the personal in-game fittings of all consenting users into the fitting library.
  */
 class UpdateCharacterFittingsTask implements CronTaskInterface
 {
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly FittingIngameSync $ingameSync,
+        private readonly FittingSharingConsent $sharingConsent,
         private readonly LoggerInterface $logger
     ) {}
 
@@ -26,12 +28,17 @@ class UpdateCharacterFittingsTask implements CronTaskInterface
 
     public function execute(): void
     {
+        $purged = $this->sharingConsent->purgeAllWithoutConsent();
+        if ($purged['copies'] > 0 || $purged['fittings'] > 0) {
+            $this->logger->info(sprintf('[Cron] Removed %d in-game copies and %d fittings of users without sharing consent.', $purged['copies'], $purged['fittings']));
+        }
+
         /** @var EveCharacter[] $characters */
         $characters = $this->entityManager->getRepository(EveCharacter::class)->findSyncableCharacters();
         $this->logger->info(sprintf('[Cron] Starting sync-fittings for %d characters.', count($characters)));
 
         foreach ($characters as $character) {
-            if ($character->getUser() === null || !$this->ingameSync->canRead($character)) {
+            if (!$this->sharingConsent->isGranted($character->getUser()) || !$this->ingameSync->canRead($character)) {
                 continue;
             }
 

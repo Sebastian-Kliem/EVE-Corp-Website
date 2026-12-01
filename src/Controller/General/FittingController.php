@@ -11,6 +11,7 @@ use App\Service\Fitting\DefenseDoctrineFleet;
 use App\Service\Fitting\FittingBuildException;
 use App\Service\Fitting\FittingIngameSync;
 use App\Service\Fitting\FittingLibrary;
+use App\Service\Fitting\FittingSharingConsent;
 use App\Service\Fitting\FittingViewBuilder;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
@@ -32,6 +33,7 @@ class FittingController extends AbstractController
         private readonly FittingIngameSync $ingameSync,
         private readonly FittingViewBuilder $viewBuilder,
         private readonly DefenseDoctrineFleet $doctrineFleet,
+        private readonly FittingSharingConsent $sharingConsent,
         private readonly LoggerInterface $logger,
     ) {}
 
@@ -164,6 +166,9 @@ class FittingController extends AbstractController
     public function importOwnCharacters(): JsonResponse
     {
         $user = $this->_currentUser();
+        if (!$this->sharingConsent->isGranted($user)) {
+            return $this->_consentMissing();
+        }
         $results = [];
 
         foreach ($this->entityManager->getRepository(EveCharacter::class)->findBy(['user' => $user]) as $character) {
@@ -179,6 +184,9 @@ class FittingController extends AbstractController
     #[Route('/api/{id}/ingame', name: 'app_general_fittings_save_ingame', requirements: ['id' => '\d+'], methods: ['POST'])]
     public function saveToGame(int $id, Request $request): JsonResponse
     {
+        if (!$this->sharingConsent->isGranted($this->_currentUser())) {
+            return $this->_consentMissing();
+        }
         $fitting = $this->_findFitting($id);
         $data = $this->_readJson($request);
         $character = $this->_findOwnCharacter((int) ($data['characterId'] ?? 0));
@@ -309,6 +317,11 @@ class FittingController extends AbstractController
         $value = trim((string) ($data[$key] ?? ''));
 
         return $value !== '' ? $value : null;
+    }
+
+    private function _consentMissing(): JsonResponse
+    {
+        return $this->_error('Bitte gib deine Ingame-Fits zuerst im Profil frei.');
     }
 
     private function _error(string $message): JsonResponse

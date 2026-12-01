@@ -157,6 +157,38 @@
         </div>
     </details>
 
+    <!-- Fit-Bibliothek Freigabe-Einstellungen -->
+    <details class="bg-eve-card border border-eve-border backdrop-blur-md shadow-eve rounded-lg p-0 overflow-hidden mt-6 group" id="profile-fitting-sharing">
+        <summary class="p-5 font-semibold cursor-pointer list-none flex justify-between items-center select-none transition-colors duration-200 text-lg text-white">
+            <span>Fit-Bibliothek Freigabe</span>
+            <span class="text-xs text-eve-primary transition-transform duration-200 group-open:rotate-180">▼</span>
+        </summary>
+        <div class="p-6 border-t border-eve-border">
+            <p class="text-xs text-eve-muted mb-4">
+                Aktiviere diese Option, damit die persönlichen Ingame-Fittings deiner Charaktere regelmäßig in die gemeinsame Fit-Bibliothek importiert werden.
+                Alle Member sehen dann die Fits und bei welchem deiner Charaktere sie gespeichert sind. Ohne Freigabe kannst du auch keine Fits von der Website ingame speichern.
+                Entziehst du die Freigabe, werden deine Ingame-Einträge und die nur von dir importierten Fits sofort aus der Bibliothek entfernt (Fits in Flotten bleiben erhalten). Ingame wird dabei nichts gelöscht.
+            </p>
+
+            <form action="{{ path('app_profile_update_fitting_sharing') }}" method="POST">
+                <input type="hidden" name="_token" value="{{ csrf_token('update_fitting_sharing') }}">
+
+                <div class="mb-4">
+                    <label class="flex items-center cursor-pointer text-xs text-eve-muted select-none">
+                        <input type="checkbox" name="share_fittings" value="1" {% if user.shareFittings %}checked{% endif %} class="mr-2 cursor-pointer w-4 h-4 accent-eve-primary">
+                        <span>
+                            <strong>Meine Ingame-Fits in der Fit-Bibliothek freigeben</strong>
+                        </span>
+                    </label>
+                </div>
+
+                <button type="submit" class="w-full inline-flex items-center justify-center border border-transparent rounded-lg bg-eve-primary hover:brightness-115 text-[#060911] hover:text-[#060911] font-semibold text-sm py-2.5 shadow-eve transition-all duration-300 hover:-translate-y-0.5 cursor-pointer mt-4">
+                    Freigabe-Einstellungen speichern
+                </button>
+            </form>
+        </div>
+    </details>
+
     <!-- Persönliche Corp-Assets Einstellungen -->
     <details class="bg-eve-card border border-eve-border backdrop-blur-md shadow-eve rounded-lg p-0 overflow-hidden mt-6 group" id="profile-personal-assets">
         <summary class="p-5 font-semibold cursor-pointer list-none flex justify-between items-center select-none transition-colors duration-200 text-lg text-white">

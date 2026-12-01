@@ -15,6 +15,7 @@
         initialLibrary: library,
         canManageCorpFlag: canManageCorpFlag,
         initialFittingId: app.request.query.getInt('fit') ?: null,
+        profileSharingUrl: path('app_profile') ~ '#profile-fitting-sharing',
         imagePaths: {
             types: path('app_eve_image_proxy', { category: 'types', id: 12345, action: 'icon' }),
             characters: path('app_eve_image_proxy', { category: 'characters', id: 12345, action: 'portrait' })

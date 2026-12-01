@@ -6,6 +6,7 @@ use App\Entity\User;
 use App\Entity\EveCharacter;
 use App\Entity\EveCorporationAsset;
 use App\Service\SdeService;
+use App\Service\Fitting\FittingSharingConsent;
 use App\Service\LocationService;
 use App\Service\Esi\EsiClient;
 use App\Service\Discord\DiscordWebhookService;
@@ -322,6 +323,35 @@ class ProfileController extends AbstractController
         $this->entityManager->flush();
 
         $this->addFlash('success', 'Deine Blueprint-Freigabe-Einstellungen wurden gespeichert.');
+        return $this->redirectToRoute('app_profile');
+    }
+
+    #[Route('/update-fitting-sharing', name: 'app_profile_update_fitting_sharing', methods: ['POST'])]
+    #[IsGranted('ROLE_MEMBER')]
+    public function updateFittingSharing(Request $request, FittingSharingConsent $sharingConsent): Response
+    {
+        $currentUser = $this->getUser();
+        if (!$currentUser instanceof User) {
+            return $this->redirectToRoute('app_login');
+        }
+
+        if (!$this->isCsrfTokenValid('update_fitting_sharing', $request->request->get('_token'))) {
+            $this->addFlash('error', 'Ungültiges CSRF-Token.');
+            return $this->redirectToRoute('app_profile');
+        }
+
+        $share = (bool)$request->request->get('share_fittings', false);
+        $currentUser->setShareFittings($share);
+        $this->entityManager->flush();
+
+        if ($share) {
+            $this->addFlash('success', 'Deine Ingame-Fits werden ab jetzt in die Fit-Bibliothek importiert.');
+            return $this->redirectToRoute('app_profile');
+        }
+
+        // Revoked consent removes the already imported data right away
+        $purged = $sharingConsent->purgeUser($currentUser);
+        $this->addFlash('success', sprintf('Freigabe entzogen: %d Ingame-Einträge und %d importierte Fits wurden entfernt.', $purged['copies'], $purged['fittings']));
         return $this->redirectToRoute('app_profile');
     }
 

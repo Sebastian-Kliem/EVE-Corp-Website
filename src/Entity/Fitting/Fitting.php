@@ -45,6 +45,10 @@ class Fitting
     #[ORM\Column(options: ['default' => false])]
     private bool $corpSaved = false;
 
+    // Created by the in-game import, not deliberately on the website
+    #[ORM\Column(options: ['default' => false])]
+    private bool $imported = false;
+
     #[ORM\ManyToOne(targetEntity: User::class)]
     #[ORM\JoinColumn(name: 'created_by_id', referencedColumnName: 'id', nullable: true, onDelete: 'SET NULL')]
     private ?User $createdBy = null;
@@ -154,6 +158,17 @@ class Fitting
     {
         $this->corpSaved = $corpSaved;
         $this->_touch();
+        return $this;
+    }
+
+    public function isImported(): bool
+    {
+        return $this->imported;
+    }
+
+    public function setImported(bool $imported): static
+    {
+        $this->imported = $imported;
         return $this;
     }
 

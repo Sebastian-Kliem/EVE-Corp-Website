@@ -21,6 +21,7 @@ interface FittingLibraryProps {
     canManageCorpFlag: boolean;
     initialFittingId: number | null;
     imagePaths: { types: string; characters: string };
+    profileSharingUrl: string;
     apiEndpoints: FittingDetailEndpoints & { create: string; preview: string; update: string; importOwn: string };
 }
 
@@ -34,7 +35,7 @@ interface ImportResult {
 
 const PAGE_SIZE = 100;
 
-export default function FittingLibrary({ initialLibrary, canManageCorpFlag, initialFittingId, imagePaths, apiEndpoints }: FittingLibraryProps) {
+export default function FittingLibrary({ initialLibrary, canManageCorpFlag, initialFittingId, imagePaths, profileSharingUrl, apiEndpoints }: FittingLibraryProps) {
     const [library, setLibrary] = useState<FittingLibraryData>(initialLibrary);
     const [selectedFittingId, setSelectedFittingId] = useState<number | null>(initialFittingId);
     const [searchQuery, setSearchQuery] = useState('');
@@ -162,6 +163,15 @@ export default function FittingLibrary({ initialLibrary, canManageCorpFlag, init
         <div>
             <FeedbackBanner feedback={feedback} />
 
+            {!library.shareFittings && (
+                <div className={`${CARD_CLASS} p-4 mb-5 text-xs text-eve-text`}>
+                    Deine Ingame-Fits werden nicht importiert, solange du sie nicht freigibst. Ohne Freigabe kannst du auch keine Fits ingame speichern.{' '}
+                    <a href={profileSharingUrl} className="text-eve-primary hover:underline">
+                        Freigabe im Profil erteilen
+                    </a>
+                </div>
+            )}
+
             <div className={`${CARD_CLASS} p-4 mb-5 space-y-3`}>
                 <div className="flex flex-wrap gap-2 items-center">
                     <input
@@ -220,9 +230,11 @@ export default function FittingLibrary({ initialLibrary, canManageCorpFlag, init
                         </button>
                     )}
                     <div className="ml-auto flex gap-2">
-                        <button type="button" className={BUTTON_SECONDARY_CLASS} onClick={handleImport} disabled={isImporting}>
-                            {isImporting ? 'Importiert ...' : 'Meine Ingame-Fits importieren'}
-                        </button>
+                        {library.shareFittings && (
+                            <button type="button" className={BUTTON_SECONDARY_CLASS} onClick={handleImport} disabled={isImporting}>
+                                {isImporting ? 'Importiert ...' : 'Meine Ingame-Fits importieren'}
+                            </button>
+                        )}
                         <button type="button" className={BUTTON_PRIMARY_CLASS} onClick={() => setEditor({ fitting: null, eft: '' })}>
                             Neues Fit
                         </button>

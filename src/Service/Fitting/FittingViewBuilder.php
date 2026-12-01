@@ -43,6 +43,7 @@ class FittingViewBuilder
             'users' => $this->_serializeUsers($characters),
             'ownCharacters' => $this->_serializeOwnCharacters($characters, $currentUser),
             'currentUserId' => $currentUser->getId(),
+            'shareFittings' => $currentUser->isShareFittings(),
         ];
     }
 

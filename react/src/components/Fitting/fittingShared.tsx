@@ -51,6 +51,7 @@ export interface FittingLibraryData {
     users: UserRef[];
     ownCharacters: OwnCharacter[];
     currentUserId: number;
+    shareFittings: boolean;
 }
 
 export interface SlotItem {

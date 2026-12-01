@@ -178,7 +178,10 @@ export default function FittingDetailPanel({
     };
 
     const savedCharacterIds = new Set(fitting.copies.map((copy) => copy.characterId));
-    const saveableCharacters = library.ownCharacters.filter((character) => character.canWrite && !savedCharacterIds.has(character.id));
+    // Saving in game requires the user's sharing consent
+    const saveableCharacters = library.shareFittings
+        ? library.ownCharacters.filter((character) => character.canWrite && !savedCharacterIds.has(character.id))
+        : [];
     const tagSuggestions = allTags.filter((tag) => !fitting.tags.includes(tag));
 
     return (

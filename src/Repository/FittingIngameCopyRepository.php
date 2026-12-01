@@ -4,6 +4,7 @@ namespace App\Repository;
 
 use App\Entity\EveCharacter;
 use App\Entity\Fitting\FittingIngameCopy;
+use App\Entity\User;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
@@ -36,5 +37,20 @@ class FittingIngameCopyRepository extends ServiceEntityRepository
         }
 
         return $copiesByEsiId;
+    }
+
+    /**
+     * @return FittingIngameCopy[]
+     */
+    public function findByUser(User $user): array
+    {
+        return $this->createQueryBuilder('copy')
+            ->join('copy.character', 'c')
+            ->join('copy.fitting', 'f')
+            ->addSelect('f')
+            ->where('c.user = :user')
+            ->setParameter('user', $user)
+            ->getQuery()
+            ->getResult();
     }
 }

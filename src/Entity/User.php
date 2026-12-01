@@ -55,6 +55,9 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     #[ORM\Column(type: 'boolean', options: ['default' => false])]
     private bool $shareBlueprints = false;
 
+    #[ORM\Column(type: 'boolean', options: ['default' => false])]
+    private bool $shareFittings = false;
+
     #[ORM\Column(type: 'json', options: ['default' => '{}'])]
     private array $settings = [];
 
@@ -181,6 +184,7 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         $this->personalCorpHangars = $data["\0".self::class."\0personalCorpHangars"] ?? [];
         $this->personalCorpContainers = $data["\0".self::class."\0personalCorpContainers"] ?? [];
         $this->shareBlueprints = $data["\0".self::class."\0shareBlueprints"] ?? false;
+        $this->shareFittings = $data["\0".self::class."\0shareFittings"] ?? false;
         $this->settings = $data["\0".self::class."\0settings"] ?? [];
 
         if (isset($data["\0".self::class."\0eveAccounts"])) {
@@ -256,6 +260,17 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     public function setShareBlueprints(bool $shareBlueprints): static
     {
         $this->shareBlueprints = $shareBlueprints;
+        return $this;
+    }
+
+    public function isShareFittings(): bool
+    {
+        return $this->shareFittings;
+    }
+
+    public function setShareFittings(bool $shareFittings): static
+    {
+        $this->shareFittings = $shareFittings;
         return $this;
     }
 
