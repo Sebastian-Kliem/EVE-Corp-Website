@@ -22,6 +22,7 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     public const TRADING_ROUTE_SECURE = 'secure';
     // Market group and item filter of the station trading list
     public const SETTING_TRADING_STATION_FILTER = 'trading_station_filter';
+    public const SETTING_FITTING_EXCLUDED_CHARACTER_IDS = 'fitting_excluded_character_ids';
     public const STATION_FILTER_ALL = 'all';
     public const STATION_FILTER_ONLY = 'only';
     public const STATION_FILTER_EXCEPT = 'except';
@@ -349,6 +350,29 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     /**
      * @return list<int> Unique positive IDs, everything else is dropped
      */
+    /**
+     * Characters hidden from the fitting library and skipped by the fitting import.
+     *
+     * @return list<int>
+     */
+    public function getFittingExcludedCharacterIds(): array
+    {
+        return self::_toPositiveIntList($this->getSetting(self::SETTING_FITTING_EXCLUDED_CHARACTER_IDS, []));
+    }
+
+    /**
+     * @param array<mixed> $characterIds
+     */
+    public function setFittingExcludedCharacterIds(array $characterIds): static
+    {
+        return $this->setSetting(self::SETTING_FITTING_EXCLUDED_CHARACTER_IDS, self::_toPositiveIntList($characterIds));
+    }
+
+    public function isFittingCharacterExcluded(int $characterId): bool
+    {
+        return in_array($characterId, $this->getFittingExcludedCharacterIds(), true);
+    }
+
     private static function _toPositiveIntList(mixed $values): array
     {
         if (!is_array($values)) {

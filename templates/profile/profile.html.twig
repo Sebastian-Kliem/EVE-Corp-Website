@@ -167,7 +167,7 @@
             <p class="text-xs text-eve-muted mb-4">
                 Aktiviere diese Option, damit die persönlichen Ingame-Fittings deiner Charaktere regelmäßig in die gemeinsame Fit-Bibliothek importiert werden.
                 Alle Member sehen dann die Fits und bei welchem deiner Charaktere sie gespeichert sind. Ohne Freigabe kannst du auch keine Fits von der Website ingame speichern.
-                Entziehst du die Freigabe, werden deine Ingame-Einträge und die nur von dir importierten Fits sofort aus der Bibliothek entfernt (Fits in Flotten bleiben erhalten). Ingame wird dabei nichts gelöscht.
+                Entziehst du die Freigabe oder wählst einen Charakter ab, werden die betroffenen Ingame-Einträge und nur dort importierten Fits sofort aus der Bibliothek entfernt (Fits in Flotten bleiben erhalten). Ingame wird dabei nichts gelöscht.
             </p>
 
             <form action="{{ path('app_profile_update_fitting_sharing') }}" method="POST">
@@ -181,6 +181,22 @@
                         </span>
                     </label>
                 </div>
+
+                {% if fittingCharacters is not empty %}
+                    <div class="mb-4">
+                        <p class="text-xs text-eve-muted mb-2">
+                            Charaktere in der Fit-Bibliothek: Abgewählte Charaktere (z. B. Forschungs-Alts) werden nicht importiert und tauchen weder bei "Wer kann fliegen" noch in Filtern oder deiner Charakterliste auf.
+                        </p>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                            {% for character in fittingCharacters %}
+                                <label class="flex items-center cursor-pointer text-xs text-eve-text select-none">
+                                    <input type="checkbox" name="included_characters[]" value="{{ character.id }}" {% if not user.isFittingCharacterExcluded(character.id) %}checked{% endif %} class="mr-2 cursor-pointer w-4 h-4 accent-eve-primary">
+                                    <span>{{ character.name }}</span>
+                                </label>
+                            {% endfor %}
+                        </div>
+                    </div>
+                {% endif %}
 
                 <button type="submit" class="w-full inline-flex items-center justify-center border border-transparent rounded-lg bg-eve-primary hover:brightness-115 text-[#060911] hover:text-[#060911] font-semibold text-sm py-2.5 shadow-eve transition-all duration-300 hover:-translate-y-0.5 cursor-pointer mt-4">
                     Freigabe-Einstellungen speichern

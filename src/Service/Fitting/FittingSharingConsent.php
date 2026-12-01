@@ -2,6 +2,7 @@
 
 namespace App\Service\Fitting;
 
+use App\Entity\EveCharacter;
 use App\Entity\Fitting\Fitting;
 use App\Entity\User;
 use App\Repository\FittingIngameCopyRepository;
@@ -10,7 +11,8 @@ use App\Repository\FleetCompositionRepository;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * Personal in-game fittings are only imported and shown with the user's consent (profile setting).
+ * Personal in-game fittings are only imported and shown with the user's consent (profile setting),
+ * and never for characters the user excluded from the fitting library.
  */
 class FittingSharingConsent
 {
@@ -27,14 +29,32 @@ class FittingSharingConsent
     }
 
     /**
-     * Removes the in-game copies of all users without consent and the imported fits only they had.
+     * Whether the character shows up in the fitting library (pilots, filters, own characters).
+     */
+    public function isCharacterVisible(EveCharacter $character): bool
+    {
+        $user = $character->getUser();
+
+        return $user !== null && !$user->isFittingCharacterExcluded((int) $character->getId());
+    }
+
+    /**
+     * Whether the in-game fittings of the character may be imported or written.
+     */
+    public function isCharacterShared(EveCharacter $character): bool
+    {
+        return $this->isGranted($character->getUser()) && $this->isCharacterVisible($character);
+    }
+
+    /**
+     * Removes in-game copies of characters that are not shared and the imported fits only they had.
      *
      * @return array{copies: int, fittings: int}
      */
-    public function purgeAllWithoutConsent(): array
+    public function purgeAllUnshared(): array
     {
         $totals = ['copies' => 0, 'fittings' => 0];
-        foreach ($this->entityManager->getRepository(User::class)->findBy(['shareFittings' => false]) as $user) {
+        foreach ($this->entityManager->getRepository(User::class)->findAll() as $user) {
             $result = $this->purgeUser($user);
             $totals['copies'] += $result['copies'];
             $totals['fittings'] += $result['fittings'];
@@ -44,6 +64,7 @@ class FittingSharingConsent
     }
 
     /**
+     * Purges all copies without consent, otherwise only those of excluded characters.
      * Fits in a fleet stay, they were chosen deliberately.
      *
      * @return array{copies: int, fittings: int}
@@ -51,15 +72,21 @@ class FittingSharingConsent
     public function purgeUser(User $user): array
     {
         $affectedFittings = [];
-        $copies = $this->copyRepository->findByUser($user);
-        foreach ($copies as $copy) {
+        $removedCopies = 0;
+        foreach ($this->copyRepository->findByUser($user) as $copy) {
+            if ($this->isCharacterShared($copy->getCharacter())) {
+                continue;
+            }
+            $removedCopies++;
             $fitting = $copy->getFitting();
             $fitting->getIngameCopies()->removeElement($copy);
             $this->entityManager->remove($copy);
             $affectedFittings[(int) $fitting->getId()] = $fitting;
         }
-        foreach ($this->fittingRepository->findBy(['createdBy' => $user, 'imported' => true]) as $fitting) {
-            $affectedFittings[(int) $fitting->getId()] = $fitting;
+        if (!$this->isGranted($user)) {
+            foreach ($this->fittingRepository->findBy(['createdBy' => $user, 'imported' => true]) as $fitting) {
+                $affectedFittings[(int) $fitting->getId()] = $fitting;
+            }
         }
 
         $removedFittings = 0;
@@ -68,7 +95,7 @@ class FittingSharingConsent
         }
         $this->entityManager->flush();
 
-        return ['copies' => count($copies), 'fittings' => $removedFittings];
+        return ['copies' => $removedCopies, 'fittings' => $removedFittings];
     }
 
     /**

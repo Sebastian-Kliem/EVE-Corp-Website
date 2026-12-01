@@ -28,9 +28,9 @@ class UpdateCharacterFittingsTask implements CronTaskInterface
 
     public function execute(): void
     {
-        $purged = $this->sharingConsent->purgeAllWithoutConsent();
+        $purged = $this->sharingConsent->purgeAllUnshared();
         if ($purged['copies'] > 0 || $purged['fittings'] > 0) {
-            $this->logger->info(sprintf('[Cron] Removed %d in-game copies and %d fittings of users without sharing consent.', $purged['copies'], $purged['fittings']));
+            $this->logger->info(sprintf('[Cron] Removed %d in-game copies and %d fittings of characters that are not shared.', $purged['copies'], $purged['fittings']));
         }
 
         /** @var EveCharacter[] $characters */
@@ -38,7 +38,7 @@ class UpdateCharacterFittingsTask implements CronTaskInterface
         $this->logger->info(sprintf('[Cron] Starting sync-fittings for %d characters.', count($characters)));
 
         foreach ($characters as $character) {
-            if (!$this->sharingConsent->isGranted($character->getUser()) || !$this->ingameSync->canRead($character)) {
+            if (!$this->sharingConsent->isCharacterShared($character) || !$this->ingameSync->canRead($character)) {
                 continue;
             }
 

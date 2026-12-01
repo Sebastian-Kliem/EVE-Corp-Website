@@ -62,6 +62,38 @@ class FittingSharingConsentTest extends TestCase
         $this->assertSame($revokingUser, $websiteFit->getCreatedBy());
     }
 
+    public function testPurgeOnlyRemovesCopiesOfExcludedCharactersWhenConsentIsGiven(): void
+    {
+        $user = $this->_createUser(1);
+        $user->setShareFittings(true);
+        $user->setFittingExcludedCharacterIds([11]);
+        $mainCharacter = $this->_createCharacter(10, $user);
+        $researchAlt = $this->_createCharacter(11, $user);
+
+        $mainFit = $this->_createFitting(200, true, $user);
+        $altFit = $this->_createFitting(201, true, $user);
+        $mainCopy = $this->_addCopy($mainFit, $mainCharacter);
+        $altCopy = $this->_addCopy($altFit, $researchAlt);
+
+        $removed = [];
+        $entityManager = $this->createStub(EntityManagerInterface::class);
+        $entityManager->method('remove')->willReturnCallback(static function (object $entity) use (&$removed): void {
+            $removed[] = $entity;
+        });
+        $copyRepository = $this->createStub(FittingIngameCopyRepository::class);
+        $copyRepository->method('findByUser')->willReturn([$mainCopy, $altCopy]);
+        $fleetRepository = $this->createStub(FleetCompositionRepository::class);
+        $fleetRepository->method('findFleetNamesUsingFitting')->willReturn([]);
+
+        $consent = new FittingSharingConsent($entityManager, $copyRepository, $this->createStub(FittingRepository::class), $fleetRepository);
+        $result = $consent->purgeUser($user);
+
+        $this->assertSame(['copies' => 1, 'fittings' => 1], $result);
+        $this->assertSame([$altCopy, $altFit], $removed);
+        $this->assertTrue($consent->isCharacterShared($mainCharacter));
+        $this->assertFalse($consent->isCharacterVisible($researchAlt));
+    }
+
     private function _createUser(int $id): User
     {
         $user = new User();

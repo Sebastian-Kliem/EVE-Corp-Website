@@ -172,6 +172,9 @@ class FittingController extends AbstractController
         $results = [];
 
         foreach ($this->entityManager->getRepository(EveCharacter::class)->findBy(['user' => $user]) as $character) {
+            if (!$this->sharingConsent->isCharacterShared($character)) {
+                continue;
+            }
             $results[] = $this->_importCharacter($character);
         }
 
@@ -190,6 +193,9 @@ class FittingController extends AbstractController
         $fitting = $this->_findFitting($id);
         $data = $this->_readJson($request);
         $character = $this->_findOwnCharacter((int) ($data['characterId'] ?? 0));
+        if (!$this->sharingConsent->isCharacterShared($character)) {
+            return $this->_error(sprintf('%s ist im Profil von der Fit-Bibliothek ausgeschlossen.', $character->getName()));
+        }
 
         try {
             $this->ingameSync->saveToGame($fitting, $character);

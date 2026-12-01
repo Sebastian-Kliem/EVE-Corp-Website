@@ -27,6 +27,7 @@ class FittingViewBuilder
         private readonly SdeService $sdeService,
         private readonly Security $security,
         private readonly DefenseDoctrineFleet $doctrineFleet,
+        private readonly FittingSharingConsent $sharingConsent,
     ) {}
 
     /**
@@ -228,6 +229,9 @@ class FittingViewBuilder
     {
         $status = [];
         foreach ($this->_findCharactersOfUser($currentUser) as $character) {
+            if (!$this->sharingConsent->isCharacterVisible($character)) {
+                continue;
+            }
             $skillLevels = $this->skillChecker->getSkillLevels($character);
             $missingSkills = [];
             foreach ($this->skillChecker->findMissingSkills($requirements, $skillLevels ?? []) as $skillId => $levels) {
@@ -246,16 +250,27 @@ class FittingViewBuilder
     }
 
     /**
+     * Characters excluded by their owner are left out.
+     *
      * @return EveCharacter[]
      */
     private function _findMemberCharacters(): array
     {
-        return $this->entityManager->getRepository(EveCharacter::class)->createQueryBuilder('c')
+        $characters = $this->entityManager->getRepository(EveCharacter::class)->createQueryBuilder('c')
             ->join('c.user', 'u')
             ->addSelect('u')
             ->orderBy('c.name', \SortDirection::Ascending)
             ->getQuery()
             ->getResult();
+
+        $visibleCharacters = [];
+        foreach ($characters as $character) {
+            if ($this->sharingConsent->isCharacterVisible($character)) {
+                $visibleCharacters[] = $character;
+            }
+        }
+
+        return $visibleCharacters;
     }
 
     /**

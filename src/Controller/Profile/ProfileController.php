@@ -252,6 +252,7 @@ class ProfileController extends AbstractController
             'availableContainers' => $availableContainers,
             'userWandererRules' => $userWandererRules,
             'personalWebhookHint' => $personalWebhookHint,
+            'fittingCharacters' => $this->entityManager->getRepository(EveCharacter::class)->findBy(['user' => $currentUser], ['name' => 'ASC']),
         ], $response);
     }
 
@@ -342,17 +343,40 @@ class ProfileController extends AbstractController
 
         $share = (bool)$request->request->get('share_fittings', false);
         $currentUser->setShareFittings($share);
+        $currentUser->setFittingExcludedCharacterIds($this->_findExcludedFittingCharacterIds($currentUser, $request->request->all('included_characters')));
         $this->entityManager->flush();
 
-        if ($share) {
-            $this->addFlash('success', 'Deine Ingame-Fits werden ab jetzt in die Fit-Bibliothek importiert.');
-            return $this->redirectToRoute('app_profile');
+        // Revoked consent or newly excluded characters remove the already imported data right away
+        $purged = $sharingConsent->purgeUser($currentUser);
+        $message = $share ? 'Deine Fit-Bibliothek-Freigabe wurde gespeichert.' : 'Freigabe entzogen.';
+        if ($purged['copies'] > 0 || $purged['fittings'] > 0) {
+            $message .= sprintf(' %d Ingame-Einträge und %d importierte Fits wurden entfernt.', $purged['copies'], $purged['fittings']);
+        }
+        $this->addFlash('success', $message);
+        return $this->redirectToRoute('app_profile');
+    }
+
+    /**
+     * Own characters whose checkbox was not submitted.
+     *
+     * @param array<mixed> $includedCharacterIds
+     * @return list<int>
+     */
+    private function _findExcludedFittingCharacterIds(User $user, array $includedCharacterIds): array
+    {
+        $included = [];
+        foreach ($includedCharacterIds as $characterId) {
+            $included[(int)$characterId] = true;
         }
 
-        // Revoked consent removes the already imported data right away
-        $purged = $sharingConsent->purgeUser($currentUser);
-        $this->addFlash('success', sprintf('Freigabe entzogen: %d Ingame-Einträge und %d importierte Fits wurden entfernt.', $purged['copies'], $purged['fittings']));
-        return $this->redirectToRoute('app_profile');
+        $excluded = [];
+        foreach ($this->entityManager->getRepository(EveCharacter::class)->findBy(['user' => $user]) as $character) {
+            if (!isset($included[(int)$character->getId()])) {
+                $excluded[] = (int)$character->getId();
+            }
+        }
+
+        return $excluded;
     }
 
     #[Route('/update-settings', name: 'app_profile_update_settings', methods: ['POST'])]
