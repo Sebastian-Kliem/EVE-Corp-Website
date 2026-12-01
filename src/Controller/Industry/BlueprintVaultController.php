@@ -86,6 +86,8 @@ class BlueprintVaultController extends AbstractController
             };
 
             $groupedBlueprints = [];
+            // Items can show up in character and corp assets at the same time, list each only once
+            $seenItemIds = [];
 
             // 1. Process personal blueprints from sharing users
             if (!empty($sharingUsers)) {
@@ -126,6 +128,10 @@ class BlueprintVaultController extends AbstractController
                         $ownerUser = $char->getUser();
                         $typeId = $asset->getTypeId();
                         $itemId = (string)$asset->getItemId();
+                        if (isset($seenItemIds[$itemId])) {
+                            continue;
+                        }
+                        $seenItemIds[$itemId] = true;
                         $isBpo = !$asset->isBlueprintCopy();
                         $me = $asset->getMaterialEfficiency() ?? 0;
                         $te = $asset->getTimeEfficiency() ?? 0;
@@ -215,6 +221,10 @@ class BlueprintVaultController extends AbstractController
                     $corpId = $corpAsset->getCorporationId();
                     $typeId = $corpAsset->getTypeId();
                     $itemId = (string)$corpAsset->getItemId();
+                    if (isset($seenItemIds[$itemId])) {
+                        continue;
+                    }
+                    $seenItemIds[$itemId] = true;
                     $isBpo = !$corpAsset->isBlueprintCopy();
                     $me = $corpAsset->getMaterialEfficiency() ?? 0;
                     $te = $corpAsset->getTimeEfficiency() ?? 0;

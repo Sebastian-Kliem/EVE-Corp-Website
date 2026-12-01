@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useDeferredValue, memo } from 'react';
 import { cleanItemSearch } from '../../utils/itemSearch';
 
 interface ActiveJob {
@@ -80,9 +80,13 @@ function checkTermMatch(searchableText: string, wordTokens: string[], term: stri
     return false;
 }
 
-function matchesBlueprint(bp: BlueprintData, terms: string[]): boolean {
-    if (terms.length === 0) return true;
+interface SearchEntry {
+    blueprint: BlueprintData;
+    searchableText: string;
+    wordTokens: string[];
+}
 
+function buildSearchEntry(bp: BlueprintData): SearchEntry {
     const activityText = bp.activeJob
         ? (bp.activeJob.activityId === 4
             ? 'materialforschung me research'
@@ -114,14 +118,150 @@ function matchesBlueprint(bp: BlueprintData, terms: string[]): boolean {
     ].join(' ').toLowerCase();
 
     const wordTokens = searchableText.split(/[\s,.:;()\/\[\]"'\-_]+/);
-    return terms.every(term => checkTermMatch(searchableText, wordTokens, term));
+    return { blueprint: bp, searchableText, wordTokens };
 }
+
+function matchesSearchEntry(entry: SearchEntry, terms: string[]): boolean {
+    return terms.every(term => checkTermMatch(entry.searchableText, entry.wordTokens, term));
+}
+
+const getBlueprintIconUrl = (bp: BlueprintData, typeImagePath: string) => {
+    const action = bp.isBpo ? 'bp' : 'bpc';
+    // Replace '12345' with the typeId and 'icon' with the blueprint action 'bp' or 'bpc'
+    return typeImagePath
+        .replace('12345', bp.typeId.toString())
+        .replace('/icon', '/' + action);
+};
+
+const getProductIconUrl = (bp: BlueprintData, typeImagePath: string) => {
+    return typeImagePath.replace('12345', bp.productId.toString());
+};
+
+const formatJobDetails = (bp: BlueprintData, job: ActiveJob) => {
+    const endDateStr = new Date(job.endDate).toLocaleString('de-DE', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+
+    if (job.activityId === 4) {
+        const nextMe = Math.min(10, bp.me + job.runs);
+        return (
+            <div className="inline-flex flex-col items-start px-2.5 py-1.5 rounded text-xs bg-amber-500/15 text-amber-400 border border-amber-500/30 h-auto font-semibold">
+                <span>🔬 Materialforschung</span>
+                <span className="text-[10px] font-normal text-eve-muted">Fertig: {endDateStr}</span>
+                <span className="text-[10px] font-semibold">Ergebnis: ME {nextMe}</span>
+            </div>
+        );
+    }
+
+    if (job.activityId === 3) {
+        const nextTe = Math.min(20, bp.te + job.runs * 2);
+        return (
+            <div className="inline-flex flex-col items-start px-2.5 py-1.5 rounded text-xs bg-sky-500/15 text-sky-400 border border-sky-500/30 h-auto font-semibold">
+                <span>⏳ Zeiteffizienzforschung</span>
+                <span className="text-[10px] font-normal text-eve-muted">Fertig: {endDateStr}</span>
+                <span className="text-[10px] font-semibold">Ergebnis: TE {nextTe}</span>
+            </div>
+        );
+    }
+
+    if (job.activityId === 5) {
+        return (
+            <div className="inline-flex flex-col items-start px-2.5 py-1.5 rounded text-xs bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 h-auto font-semibold">
+                <span>🖨️ Kopieren</span>
+                <span className="text-[10px] font-normal text-eve-muted">Fertig: {endDateStr}</span>
+                <span className="text-[10px] font-semibold">Ergebnis: {job.runs} Kopien (BPC)</span>
+            </div>
+        );
+    }
+
+    return <span className="inline-flex items-center justify-center px-3 py-1 text-xs font-semibold rounded bg-white/10 text-white border border-white/10">In Arbeit</span>;
+};
+
+interface BlueprintRowProps {
+    bp: BlueprintData;
+    typeImagePath: string;
+}
+
+// Memoized so unchanged rows are not re-rendered while searching or filtering
+const BlueprintRow = memo(function BlueprintRow({ bp, typeImagePath }: BlueprintRowProps) {
+    return (
+        <tr className="hover:bg-white/2 transition-colors duration-150">
+            <td className="p-3 text-sm align-middle">
+                <div
+                    className="group relative w-8 h-8 cursor-help"
+                    title="Fahre mit der Maus darüber, um das fertige Produkt zu sehen"
+                >
+                    <img
+                        src={getBlueprintIconUrl(bp, typeImagePath)}
+                        alt={bp.name}
+                        className="absolute top-0 left-0 w-8 h-8 rounded transition-opacity duration-200 ease-in-out opacity-100 z-20 group-hover:opacity-0 group-hover:z-10"
+                        loading="lazy"
+                    />
+                    <img
+                        src={getProductIconUrl(bp, typeImagePath)}
+                        alt={bp.name}
+                        className="absolute top-0 left-0 w-8 h-8 rounded transition-opacity duration-200 ease-in-out opacity-0 z-10 group-hover:opacity-100 group-hover:z-20"
+                        loading="lazy"
+                    />
+                </div>
+            </td>
+            <td className="p-3 text-sm font-semibold align-middle">
+                {bp.name}
+                {bp.quantity > 1 && (
+                    <span className="font-normal text-eve-muted ml-1.5">
+                        (x{bp.quantity})
+                    </span>
+                )}
+            </td>
+            <td className="p-3 text-sm align-middle">
+                {bp.isBpo ? (
+                    <span className="inline-flex items-center justify-center px-2 py-1 text-xs font-semibold rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Original (BPO)</span>
+                ) : (
+                    <span className="inline-flex flex-col items-center justify-center px-2 py-1 text-xs font-semibold rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 text-center leading-tight">
+                        <span>Kopie (BPC)</span>
+                        <span className="text-[10px] font-semibold">{bp.runs} Runs übrig</span>
+                    </span>
+                )}
+            </td>
+            <td className="p-3 text-sm align-middle">
+                <div className="flex gap-1.5">
+                    <span className={getMeTagClass(bp.me)}>
+                        ME: {bp.me}
+                    </span>
+                    <span className={getTeTagClass(bp.te)}>
+                        TE: {bp.te}
+                    </span>
+                </div>
+            </td>
+            <td className="p-3 text-sm align-middle">
+                <span className="font-semibold">{bp.ownerUserName}</span>
+            </td>
+            <td className="p-3 text-sm align-middle">
+                <div>
+                    <span className="font-semibold text-eve-primary">{bp.systemName}</span>
+                    <div className="text-xs text-eve-muted">{bp.locationName}</div>
+                </div>
+            </td>
+            <td className="p-3 text-sm align-middle">
+                {bp.activeJob ? formatJobDetails(bp, bp.activeJob) : (
+                    <span className="text-eve-muted text-xs">Bereit (Hangar)</span>
+                )}
+            </td>
+        </tr>
+    );
+});
 
 export default function BlueprintVault({ blueprints, imagePaths }: BlueprintVaultProps) {
     const [searchQuery, setSearchQuery] = useState('');
     const [filterType, setFilterType] = useState<'all' | 'bpo' | 'bpc' | 'job'>('all');
     const [selectedCategory, setSelectedCategory] = useState<string>('all');
-    const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
+    // Keeps typing responsive while the table re-renders in the background
+    const deferredSearchQuery = useDeferredValue(searchQuery);
+    const cleanedQuery = cleanItemSearch(deferredSearchQuery).trim();
 
     // Collect all unique categories
     const categories = useMemo(() => {
@@ -134,13 +274,38 @@ export default function BlueprintVault({ blueprints, imagePaths }: BlueprintVaul
         return Array.from(cats).sort();
     }, [blueprints]);
 
+    // Searchable text is built once per blueprint instead of on every keystroke
+    const searchEntries = useMemo(() => blueprints.map(buildSearchEntry), [blueprints]);
+
     // All blueprints matching the search query regardless of type or category filters
     const matchingBlueprints = useMemo(() => {
-        const query = cleanItemSearch(searchQuery).trim().toLowerCase();
-        const queryTerms = query ? query.split(/\s+/).filter(Boolean) : [];
+        const queryTerms = cleanedQuery ? cleanedQuery.toLowerCase().split(/\s+/).filter(Boolean) : [];
         if (queryTerms.length === 0) return blueprints;
-        return blueprints.filter(bp => matchesBlueprint(bp, queryTerms));
-    }, [blueprints, searchQuery]);
+        const result: BlueprintData[] = [];
+        for (const entry of searchEntries) {
+            if (matchesSearchEntry(entry, queryTerms)) {
+                result.push(entry.blueprint);
+            }
+        }
+        return result;
+    }, [blueprints, searchEntries, cleanedQuery]);
+
+    // Counts for the filter dropdowns, computed in a single pass
+    const matchCounts = useMemo(() => {
+        const counts = { bpo: 0, bpc: 0, job: 0, byCategory: {} as Record<string, number> };
+        for (const bp of matchingBlueprints) {
+            if (bp.isBpo) {
+                counts.bpo++;
+            } else {
+                counts.bpc++;
+            }
+            if (bp.activeJob !== null) {
+                counts.job++;
+            }
+            counts.byCategory[bp.category] = (counts.byCategory[bp.category] ?? 0) + 1;
+        }
+        return counts;
+    }, [matchingBlueprints]);
 
     // Blueprints filtered by active tab and category
     const filteredBlueprints = useMemo(() => {
@@ -157,78 +322,21 @@ export default function BlueprintVault({ blueprints, imagePaths }: BlueprintVaul
 
     // Blueprints matching the search query when all current filtered results are 0
     const hiddenMatches = useMemo(() => {
-        const query = cleanItemSearch(searchQuery).trim().toLowerCase();
-        if (!query || filteredBlueprints.length > 0) {
+        if (!cleanedQuery || filteredBlueprints.length > 0) {
             return [];
         }
         return matchingBlueprints;
-    }, [searchQuery, filteredBlueprints.length, matchingBlueprints]);
-
-    const getBlueprintIconUrl = (bp: BlueprintData) => {
-        const action = bp.isBpo ? 'bp' : 'bpc';
-        // Replace '12345' with the typeId and 'icon' with the blueprint action 'bp' or 'bpc'
-        return imagePaths.types
-            .replace('12345', bp.typeId.toString())
-            .replace('/icon', '/' + action);
-    };
-
-    const getProductIconUrl = (bp: BlueprintData) => {
-        return imagePaths.types.replace('12345', bp.productId.toString());
-    };
-
-    const formatJobDetails = (bp: BlueprintData, job: ActiveJob) => {
-        const endDateStr = new Date(job.endDate).toLocaleString('de-DE', {
-            day: '2-digit',
-            month: '2-digit',
-            year: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-        });
-
-        if (job.activityId === 4) {
-            const nextMe = Math.min(10, bp.me + job.runs);
-            return (
-                <div className="inline-flex flex-col items-start px-2.5 py-1.5 rounded text-xs bg-amber-500/15 text-amber-400 border border-amber-500/30 h-auto font-semibold">
-                    <span>🔬 Materialforschung</span>
-                    <span className="text-[10px] font-normal text-eve-muted">Fertig: {endDateStr}</span>
-                    <span className="text-[10px] font-semibold">Ergebnis: ME {nextMe}</span>
-                </div>
-            );
-        }
-
-        if (job.activityId === 3) {
-            const nextTe = Math.min(20, bp.te + job.runs * 2);
-            return (
-                <div className="inline-flex flex-col items-start px-2.5 py-1.5 rounded text-xs bg-sky-500/15 text-sky-400 border border-sky-500/30 h-auto font-semibold">
-                    <span>⏳ Zeiteffizienzforschung</span>
-                    <span className="text-[10px] font-normal text-eve-muted">Fertig: {endDateStr}</span>
-                    <span className="text-[10px] font-semibold">Ergebnis: TE {nextTe}</span>
-                </div>
-            );
-        }
-
-        if (job.activityId === 5) {
-            return (
-                <div className="inline-flex flex-col items-start px-2.5 py-1.5 rounded text-xs bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 h-auto font-semibold">
-                    <span>🖨️ Kopieren</span>
-                    <span className="text-[10px] font-normal text-eve-muted">Fertig: {endDateStr}</span>
-                    <span className="text-[10px] font-semibold">Ergebnis: {job.runs} Kopien (BPC)</span>
-                </div>
-            );
-        }
-
-        return <span className="inline-flex items-center justify-center px-3 py-1 text-xs font-semibold rounded bg-white/10 text-white border border-white/10">In Arbeit</span>;
-    };
+    }, [cleanedQuery, filteredBlueprints.length, matchingBlueprints]);
 
     return (
         <div>
             {/* Search and Filters */}
             <div className="flex flex-wrap items-center gap-4 mb-4">
                 <div className="flex-1 min-w-[250px]">
-                    {cleanItemSearch(searchQuery).trim() ? (
+                    {cleanedQuery ? (
                         <p className="text-xs text-eve-muted">
                             <span className="text-white font-semibold">{filteredBlueprints.length}</span> von{' '}
-                            <span className="text-white font-semibold">{matchingBlueprints.length}</span> Treffern für „{cleanItemSearch(searchQuery).trim()}“
+                            <span className="text-white font-semibold">{matchingBlueprints.length}</span> Treffern für „{cleanedQuery}“
                             {matchingBlueprints.length > filteredBlueprints.length && (
                                 <button
                                     type="button"
@@ -257,9 +365,9 @@ export default function BlueprintVault({ blueprints, imagePaths }: BlueprintVaul
                                 className="rounded-lg text-xs px-2.5 py-1.5 border border-eve-border text-eve-text bg-[#0f172a59] focus:outline-none focus:border-eve-primary transition-all duration-300 cursor-pointer"
                             >
                                 <option value="all">Alle Typen ({matchingBlueprints.length})</option>
-                                <option value="bpo">Originale (BPOs) ({matchingBlueprints.filter(b => b.isBpo).length})</option>
-                                <option value="bpc">Kopien (BPCs) ({matchingBlueprints.filter(b => !b.isBpo).length})</option>
-                                <option value="job">In Forschung/Kopie ({matchingBlueprints.filter(b => b.activeJob !== null).length})</option>
+                                <option value="bpo">Originale (BPOs) ({matchCounts.bpo})</option>
+                                <option value="bpc">Kopien (BPCs) ({matchCounts.bpc})</option>
+                                <option value="job">In Forschung/Kopie ({matchCounts.job})</option>
                             </select>
                         </div>
                     </div>
@@ -274,14 +382,11 @@ export default function BlueprintVault({ blueprints, imagePaths }: BlueprintVaul
                                     className="rounded-lg text-xs px-2.5 py-1.5 border border-eve-border text-eve-text bg-[#0f172a59] focus:outline-none focus:border-eve-primary transition-all duration-300 cursor-pointer"
                                 >
                                     <option value="all">Alle Kategorien ({matchingBlueprints.length})</option>
-                                    {categories.map(cat => {
-                                        const count = matchingBlueprints.filter(b => b.category === cat).length;
-                                        return (
-                                            <option key={cat} value={cat}>
-                                                {cat} ({count})
-                                            </option>
-                                        );
-                                    })}
+                                    {categories.map(cat => (
+                                        <option key={cat} value={cat}>
+                                            {cat} ({matchCounts.byCategory[cat] ?? 0})
+                                        </option>
+                                    ))}
                                 </select>
                             </div>
                         </div>
@@ -367,76 +472,9 @@ export default function BlueprintVault({ blueprints, imagePaths }: BlueprintVaul
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-white/5">
-                            {filteredBlueprints.map((bp) => {
-                                const isHovered = hoveredItemId === bp.itemId;
-                                return (
-                                    <tr key={bp.itemId} className="hover:bg-white/2 transition-colors duration-150">
-                                        <td className="p-3 text-sm align-middle">
-                                            <div 
-                                                className="relative w-8 h-8 cursor-help"
-                                                onMouseEnter={() => setHoveredItemId(bp.itemId)}
-                                                onMouseLeave={() => setHoveredItemId(null)}
-                                                title="Fahre mit der Maus darüber, um das fertige Produkt zu sehen"
-                                            >
-                                                <img
-                                                    src={getBlueprintIconUrl(bp)}
-                                                    alt={bp.name}
-                                                    className={`absolute top-0 left-0 w-8 h-8 rounded transition-opacity duration-200 ease-in-out ${isHovered ? 'opacity-0 z-10' : 'opacity-100 z-20'}`}
-                                                    loading="lazy"
-                                                />
-                                                <img
-                                                    src={getProductIconUrl(bp)}
-                                                    alt={bp.name}
-                                                    className={`absolute top-0 left-0 w-8 h-8 rounded transition-opacity duration-200 ease-in-out ${isHovered ? 'opacity-100 z-20' : 'opacity-0 z-10'}`}
-                                                    loading="lazy"
-                                                />
-                                            </div>
-                                        </td>
-                                    <td className="p-3 text-sm font-semibold align-middle">
-                                        {bp.name}
-                                        {bp.quantity > 1 && (
-                                            <span className="font-normal text-eve-muted ml-1.5">
-                                                (x{bp.quantity})
-                                            </span>
-                                        )}
-                                    </td>
-                                    <td className="p-3 text-sm align-middle">
-                                        {bp.isBpo ? (
-                                            <span className="inline-flex items-center justify-center px-2 py-1 text-xs font-semibold rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Original (BPO)</span>
-                                        ) : (
-                                            <span className="inline-flex flex-col items-center justify-center px-2 py-1 text-xs font-semibold rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 text-center leading-tight">
-                                                <span>Kopie (BPC)</span>
-                                                <span className="text-[10px] font-semibold">{bp.runs} Runs übrig</span>
-                                            </span>
-                                        )}
-                                    </td>
-                                    <td className="p-3 text-sm align-middle">
-                                        <div className="flex gap-1.5">
-                                            <span className={getMeTagClass(bp.me)}>
-                                                ME: {bp.me}
-                                            </span>
-                                            <span className={getTeTagClass(bp.te)}>
-                                                TE: {bp.te}
-                                            </span>
-                                        </div>
-                                    </td>
-                                    <td className="p-3 text-sm align-middle">
-                                        <span className="font-semibold">{bp.ownerUserName}</span>
-                                    </td>
-                                    <td className="p-3 text-sm align-middle">
-                                        <div>
-                                            <span className="font-semibold text-eve-primary">{bp.systemName}</span>
-                                            <div className="text-xs text-eve-muted">{bp.locationName}</div>
-                                        </div>
-                                    </td>
-                                    <td className="p-3 text-sm align-middle">
-                                        {bp.activeJob ? formatJobDetails(bp, bp.activeJob) : (
-                                            <span className="text-eve-muted text-xs">Bereit (Hangar)</span>
-                                        )}
-                                    </td>
-                                </tr>
-                                );
-                            })}
+                            {filteredBlueprints.map((bp) => (
+                                <BlueprintRow key={bp.itemId} bp={bp} typeImagePath={imagePaths.types} />
+                            ))}
                         </tbody>
                     </table>
                 </div>
