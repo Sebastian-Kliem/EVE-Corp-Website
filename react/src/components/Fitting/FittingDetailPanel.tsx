@@ -179,6 +179,12 @@ export default function FittingDetailPanel({
 
     const savedCharacterIds = new Set(fitting.copies.map((copy) => copy.characterId));
     // Saving in game requires the user's sharing consent
+    // Flyable characters first, then by number of missing skills, unsynced last
+    const sortedOwnCharacterSkills = [...(detail?.ownCharacterSkills ?? [])].sort((first, second) => {
+        const rank = (status: FittingDetail['ownCharacterSkills'][number]) => (status.skillsKnown ? status.missingSkills.length : Number.MAX_SAFE_INTEGER);
+        return rank(first) - rank(second) || first.characterName.localeCompare(second.characterName);
+    });
+
     const saveableCharacters = library.shareFittings
         ? library.ownCharacters.filter((character) => character.canWrite && !savedCharacterIds.has(character.id))
         : [];
@@ -338,20 +344,29 @@ export default function FittingDetailPanel({
                 <section>
                     <h3 className="text-xs uppercase tracking-wider font-bold text-eve-muted mb-2">Deine Charaktere</h3>
                     {detail.ownCharacterSkills.length === 0 && <p className="text-xs text-eve-muted">Keine Charaktere verknüpft.</p>}
-                    <ul className="space-y-1.5">
-                        {detail.ownCharacterSkills.map((status) => (
-                            <li key={status.characterId} className="text-xs">
+                    <ul className="space-y-1">
+                        {sortedOwnCharacterSkills.map((status) => (
+                            <li key={status.characterId} className="text-xs flex items-center gap-2">
                                 <span className="font-semibold text-white">{status.characterName}</span>
                                 {!status.skillsKnown ? (
-                                    <span className="text-eve-muted">: Skills noch nicht synchronisiert</span>
+                                    <span className="text-eve-muted">Skills noch nicht synchronisiert</span>
                                 ) : status.missingSkills.length === 0 ? (
-                                    <span className="text-emerald-300">: kann fliegen</span>
+                                    <span className="text-emerald-300">kann fliegen</span>
                                 ) : (
-                                    <span className="text-amber-300">
-                                        : fehlt{' '}
-                                        {status.missingSkills
-                                            .map((skill) => `${skill.name} ${ROMAN_LEVELS[skill.required]} (hat ${ROMAN_LEVELS[skill.current]})`)
-                                            .join(', ')}
+                                    <span className="relative group">
+                                        <span className="text-amber-300 cursor-help border-b border-dotted border-amber-300/60">
+                                            {status.missingSkills.length === 1 ? '1 Skill fehlt' : `${status.missingSkills.length} Skills fehlen`}
+                                        </span>
+                                        <span className="hidden group-hover:block absolute left-0 top-full mt-1 z-20 w-72 rounded-md border border-eve-border bg-[#0b111c] p-2 shadow-eve">
+                                            {status.missingSkills.map((skill) => (
+                                                <span key={skill.name} className="flex justify-between gap-3 text-[11px] leading-5">
+                                                    <span className="text-eve-text">
+                                                        {skill.name} {ROMAN_LEVELS[skill.required]}
+                                                    </span>
+                                                    <span className="text-eve-muted whitespace-nowrap">hat {ROMAN_LEVELS[skill.current]}</span>
+                                                </span>
+                                            ))}
+                                        </span>
                                     </span>
                                 )}
                             </li>
