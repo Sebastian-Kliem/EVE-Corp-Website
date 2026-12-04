@@ -2,11 +2,9 @@
 
 namespace App\Controller\Wallet;
 
-use App\Entity\EveAccount;
 use App\Entity\EveCharacter;
 use App\Entity\EveCharacterAsset;
 use App\Entity\EveCharacterValueSnapshot;
-use App\Entity\EveCharacterWalletJournalEntry;
 use App\Entity\EveCorporationAsset;
 use App\Entity\User;
 use App\Service\Assets\AssetTreeBuilder;
@@ -21,7 +19,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 /**
- * Combined inventory and wallet view over all characters of the user.
+ * Net worth overview and inventory over all characters of the user.
  */
 #[IsGranted('ROLE_MEMBER')]
 class AssetsOverviewController extends AbstractController
@@ -30,25 +28,67 @@ class AssetsOverviewController extends AbstractController
         private readonly EntityManagerInterface $entityManager,
         private readonly JitaPriceService $jitaPriceService,
         private readonly AssetTreeBuilder $assetTreeBuilder,
-        private readonly CharacterMarketContractValueService $marketContractValueService
+        private readonly CharacterMarketContractValueService $marketContractValueService,
+        private readonly LocationService $locationService,
+        private readonly PersonalCorpAssetService $personalCorpAssetService
     ) {}
 
-    #[Route('/wallet/assets', name: 'app_dashboard_assets_overview', methods: ['GET'])]
-    public function assetsOverview(
-        LocationService $locationService,
-        \App\Service\Esi\EsiClient $esiClient,
-        PersonalCorpAssetService $personalCorpAssetService
-    ): Response {
+    #[Route('/wallet/value-history', name: 'app_dashboard_value_history', methods: ['GET'])]
+    public function valueHistory(): Response
+    {
         $currentUser = $this->getUser();
         if (!$currentUser instanceof User) {
             return $this->redirectToRoute('app_login');
         }
 
-        $prices = $this->jitaPriceService->getGlobalPrices();
+        $characters = $this->_loadCharacters($currentUser);
+        $assetData = $this->_buildAssetData($currentUser, $characters);
+        $totals = $this->_sumCurrentValues($assetData['currentValues'], $assetData['totalWallet']);
 
-        $characters = $this->entityManager->getRepository(EveCharacter::class)->findBy([
-            'user' => $currentUser
+        return $this->render('wallet/value_history.html.twig', $totals + [
+            'snapshotsData' => $this->_buildSnapshotsData($characters),
+            'currentValues' => $assetData['currentValues'],
+            'charactersData' => $this->_buildCharactersData($characters),
+            // Server date of the snapshot still being updated today
+            'snapshotToday' => (new \DateTimeImmutable('today'))->format('Y-m-d'),
         ]);
+    }
+
+    #[Route('/wallet/assets', name: 'app_dashboard_assets_overview', methods: ['GET'])]
+    public function assetsOverview(): Response
+    {
+        $currentUser = $this->getUser();
+        if (!$currentUser instanceof User) {
+            return $this->redirectToRoute('app_login');
+        }
+
+        $assetData = $this->_buildAssetData($currentUser, $this->_loadCharacters($currentUser));
+
+        return $this->render('wallet/assets_overview.html.twig', [
+            'totalWallet' => $assetData['totalWallet'],
+            'characterData' => $assetData['characterData'],
+        ]);
+    }
+
+    /**
+     * @return EveCharacter[]
+     */
+    private function _loadCharacters(User $user): array
+    {
+        return $this->entityManager->getRepository(EveCharacter::class)->findBy([
+            'user' => $user
+        ]);
+    }
+
+    /**
+     * Builds the asset tree per character and the current values (wallet, assets, market, contracts).
+     *
+     * @param EveCharacter[] $characters
+     * @return array{characterData: list<array>, currentValues: list<array>, totalWallet: float}
+     */
+    private function _buildAssetData(User $currentUser, array $characters): array
+    {
+        $prices = $this->jitaPriceService->getGlobalPrices();
 
         // Group characters by corporation to determine a primary character per corporation
         $charactersByCorp = [];
@@ -120,7 +160,7 @@ class AssetsOverviewController extends AbstractController
             $locations = [];
             $totalAssetVal = 0.0;
             foreach ($topLevelAssetsByLocation as $locationId => $topAssets) {
-                $resolved = $locationService->resolveLocation($locationId, $character);
+                $resolved = $this->locationService->resolveLocation($locationId, $character);
                 $locationName = $resolved['name'];
                 $systemName = $resolved['systemName'];
 
@@ -171,7 +211,7 @@ class AssetsOverviewController extends AbstractController
                         'corporationId' => $corpId
                     ]);
 
-                    $resolvedCorp = $personalCorpAssetService->resolvePersonalCorpAssets(
+                    $resolvedCorp = $this->personalCorpAssetService->resolvePersonalCorpAssets(
                         $corpId,
                         $corpAssets,
                         $personalHangars,
@@ -199,7 +239,7 @@ class AssetsOverviewController extends AbstractController
                     }
 
                     foreach ($personalRootsByLocation as $locationId => $roots) {
-                        $resolved = $locationService->resolveLocation($locationId, $syncCharacter ?? $character);
+                        $resolved = $this->locationService->resolveLocation($locationId, $syncCharacter ?? $character);
                         $locationName = $resolved['name'];
                         $systemName = $resolved['systemName'];
 
@@ -269,18 +309,28 @@ class AssetsOverviewController extends AbstractController
             return strcasecmp($a['character']->getName(), $b['character']->getName());
         });
 
-        $characterIds = array_map(fn($c) => $c->getId(), $characters);
+        return [
+            'characterData' => $characterData,
+            'currentValues' => $currentValues,
+            'totalWallet' => $totalWallet,
+        ];
+    }
 
-        // Fetch snapshots
-        $snapshots = [];
-        if (!empty($characterIds)) {
-            $snapshots = $this->entityManager->getRepository(EveCharacterValueSnapshot::class)->createQueryBuilder('s')
-                ->where('s.character IN (:characterIds)')
-                ->setParameter('characterIds', $characterIds)
-                ->orderBy('s.snapshotDate', \SortDirection::Ascending)
-                ->getQuery()
-                ->getResult();
+    /**
+     * @param EveCharacter[] $characters
+     */
+    private function _buildSnapshotsData(array $characters): array
+    {
+        if (empty($characters)) {
+            return [];
         }
+
+        $snapshots = $this->entityManager->getRepository(EveCharacterValueSnapshot::class)->createQueryBuilder('s')
+            ->where('s.character IN (:characters)')
+            ->setParameter('characters', $characters)
+            ->orderBy('s.snapshotDate', \SortDirection::Ascending)
+            ->getQuery()
+            ->getResult();
 
         $snapshotsData = [];
         foreach ($snapshots as $snapshot) {
@@ -295,38 +345,14 @@ class AssetsOverviewController extends AbstractController
             ];
         }
 
-        $omegaAccountCount = $this->entityManager->getRepository(EveAccount::class)->count([
-            'user' => $currentUser,
-            'isOmega' => true,
-        ]);
+        return $snapshotsData;
+    }
 
-        // Fetch wallet journal entries
-        $journalEntries = [];
-        if (!empty($characterIds)) {
-            $journalEntries = $this->entityManager->getRepository(EveCharacterWalletJournalEntry::class)->createQueryBuilder('j')
-                ->where('j.character IN (:characterIds)')
-                ->setParameter('characterIds', $characterIds)
-                ->orderBy('j.date', \SortDirection::Descending)
-                ->setMaxResults(500)
-                ->getQuery()
-                ->getResult();
-        }
-
-        $journalEntriesData = [];
-        foreach ($journalEntries as $entry) {
-            $journalEntriesData[] = [
-                'characterId' => $entry->getCharacter()->getId(),
-                'characterName' => $entry->getCharacter()->getName(),
-                'refId' => $entry->getRefId(),
-                'date' => $entry->getDate()->format('d.m.Y H:i:s'),
-                'refType' => $entry->getRefType(),
-                'amount' => (float)$entry->getAmount(),
-                'balance' => (float)$entry->getBalance(),
-                'description' => $entry->getDescription(),
-                'reason' => $entry->getReason(),
-            ];
-        }
-
+    /**
+     * @param EveCharacter[] $characters
+     */
+    private function _buildCharactersData(array $characters): array
+    {
         $charactersData = [];
         foreach ($characters as $character) {
             $charactersData[] = [
@@ -336,6 +362,14 @@ class AssetsOverviewController extends AbstractController
             ];
         }
 
+        return $charactersData;
+    }
+
+    /**
+     * @return array<string, float>
+     */
+    private function _sumCurrentValues(array $currentValues, float $totalWallet): array
+    {
         $globalTotalAssetVal = 0.0;
         $totalMarketVal = 0.0;
         $totalMarketBuyEscrow = 0.0;
@@ -348,57 +382,16 @@ class AssetsOverviewController extends AbstractController
             $totalMarketSellOrders += $cv['marketSellOrders'];
             $totalContractsVal += $cv['contracts'];
         }
-        $netWorth = $totalWallet + $globalTotalAssetVal + $totalMarketVal + $totalContractsVal;
 
-        // Build characters list for the Performance Ledger React component
-        $charactersList = [];
-        foreach ($currentUser->getEveAccounts() as $account) {
-            foreach ($account->getCharacters() as $char) {
-                $charactersList[] = [
-                    'id' => $char->getId(),
-                    'name' => $char->getName(),
-                    'accountGroup' => $account->getGroupName() ?: 'Ungruppiert',
-                    'accountName' => $account->getName(),
-                    'tags' => $char->getTags(),
-                ];
-            }
-        }
-        foreach ($characters as $char) {
-            if ($char->getAccount() === null) {
-                $charactersList[] = [
-                    'id' => $char->getId(),
-                    'name' => $char->getName(),
-                    'accountGroup' => 'Ungruppiert',
-                    'accountName' => 'Ungruppiert',
-                    'tags' => $char->getTags(),
-                ];
-            }
-        }
-        $uniqueCharacters = [];
-        foreach ($charactersList as $char) {
-            $uniqueCharacters[$char['id']] = $char;
-        }
-        $charactersList = array_values($uniqueCharacters);
-        usort($charactersList, fn($a, $b) => strcasecmp($a['name'], $b['name']));
-
-        return $this->render('wallet/assets_overview.html.twig', [
+        return [
             'totalWallet' => $totalWallet,
             'totalAssetVal' => $globalTotalAssetVal,
             'totalMarketVal' => $totalMarketVal,
             'totalMarketBuyEscrow' => $totalMarketBuyEscrow,
             'totalMarketSellOrders' => $totalMarketSellOrders,
             'totalContractsVal' => $totalContractsVal,
-            'netWorth' => $netWorth,
-            'characterData' => $characterData,
-            'snapshotsData' => $snapshotsData,
-            'currentValues' => $currentValues,
-            'omegaAccountCount' => $omegaAccountCount,
-            'journalEntriesData' => $journalEntriesData,
-            'charactersData' => $charactersData,
-            'charactersList' => $charactersList,
-            // Server date of the snapshot still being updated today
-            'snapshotToday' => (new \DateTimeImmutable('today'))->format('Y-m-d'),
-        ]);
+            'netWorth' => $totalWallet + $globalTotalAssetVal + $totalMarketVal + $totalContractsVal,
+        ];
     }
 
     /**
@@ -416,11 +409,5 @@ class AssetsOverviewController extends AbstractController
         }
 
         return $value;
-    }
-
-    #[Route('/wallet/value-history', name: 'app_dashboard_value_history', methods: ['GET'])]
-    public function valueHistory(): Response
-    {
-        return $this->redirectToRoute('app_dashboard_assets_overview');
     }
 }

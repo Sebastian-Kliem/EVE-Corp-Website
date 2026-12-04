@@ -148,13 +148,10 @@ class NavigationMenu
                 'placement' => self::PLACEMENT_MAIN,
                 'role' => 'ROLE_MEMBER',
                 'items' => [
-                    [
-                        'label' => 'Inventar & Wallet',
-                        'route' => 'app_dashboard_assets_overview',
-                        'subpages' => [
-                            'app_dashboard_performance_ledger' => 'Performance',
-                        ],
-                    ],
+                    ['label' => 'Vermögensübersicht', 'route' => 'app_dashboard_value_history'],
+                    ['label' => 'Inventar', 'route' => 'app_dashboard_assets_overview'],
+                    ['label' => 'Ertragsjournal', 'route' => 'app_dashboard_performance_ledger'],
+                    ['label' => 'Wallet-Journal', 'route' => 'app_dashboard_wallet_journal'],
                 ],
             ],
             [

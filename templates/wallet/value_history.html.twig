@@ -1,0 +1,67 @@
+{% extends 'base.html.twig' %}
+
+{% block title %}Vermögensübersicht{% endblock %}
+
+{% block body %}
+<div class="w-full px-6 mt-8 mb-12">
+    <div class="mb-6">
+        <h1 class="text-3xl font-semibold text-white mb-0 text-gradient">Vermögensübersicht</h1>
+        <p class="text-xs text-eve-muted mt-1">Gesamtvermögen aller Charaktere und Verlauf der täglichen Snapshots.</p>
+    </div>
+
+    {# Header & Combined Wallet Balance #}
+    <div class="p-6 mb-6 rounded-lg border border-eve-border backdrop-blur-md shadow-eve bg-gradient-to-br from-amber-500/10 to-black/40 relative overflow-hidden">
+        <div class="absolute -right-5 -bottom-8 text-[10rem] font-bold text-white/[0.03] pointer-events-none select-none">ISK</div>
+        <div class="flex flex-wrap items-center gap-4">
+            <div class="flex-1 min-w-[280px]">
+                <span class="text-eve-muted text-sm uppercase tracking-wider">
+                    GESAMTVERMÖGEN (Wallet + Assets + Markt + Verträge)
+                </span>
+                <h1 class="text-3xl font-extrabold mt-1 mb-3 text-[#00ffaa] font-mono">
+                    {{ netWorth|number_format(0, ',', '.') }} <span class="text-xl">ISK</span>
+                </h1>
+                <div class="flex gap-8 flex-wrap border-t border-white/8 pt-3">
+                    <div>
+                        <span class="text-eve-muted text-xs uppercase tracking-wider">Wallet</span>
+                        <p class="font-semibold text-base text-white">
+                            {{ totalWallet|number_format(0, ',', '.') }} ISK
+                        </p>
+                    </div>
+                    <div>
+                        <span class="text-eve-muted text-xs uppercase tracking-wider">Assets</span>
+                        <p class="font-semibold text-base text-eve-primary">
+                            {{ totalAssetVal|number_format(0, ',', '.') }} ISK
+                        </p>
+                    </div>
+                    <div>
+                        <span class="text-eve-muted text-xs uppercase tracking-wider">Im Markt</span>
+                        <p class="font-semibold text-base text-amber-400">
+                            {{ totalMarketVal|number_format(0, ',', '.') }} ISK
+                        </p>
+                        <span class="text-eve-muted text-xs">
+                            Buy-Orders: {{ totalMarketBuyEscrow|number_format(0, ',', '.') }} &middot; Sell-Orders: {{ totalMarketSellOrders|number_format(0, ',', '.') }}
+                        </span>
+                    </div>
+                    <div>
+                        <span class="text-eve-muted text-xs uppercase tracking-wider">In Verträgen</span>
+                        <p class="font-semibold text-base text-violet-400">
+                            {{ totalContractsVal|number_format(0, ',', '.') }} ISK
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {% set historyProps = {
+        characters: charactersData,
+        snapshots: snapshotsData,
+        currentValues: currentValues,
+        today: snapshotToday
+    } %}
+
+    <div class="bg-eve-card border border-eve-border backdrop-blur-md shadow-eve rounded-lg p-5">
+        <div data-react-component="ValueHistory" data-react-props="{{ historyProps|json_encode|e('html_attr') }}"></div>
+    </div>
+</div>
+{% endblock %}

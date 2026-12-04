@@ -1,0 +1,21 @@
+{% extends 'base.html.twig' %}
+
+{% block title %}Wallet-Journal{% endblock %}
+
+{% block body %}
+<div class="w-full px-6 mt-8 mb-12">
+    <div class="mb-6">
+        <h1 class="text-3xl font-semibold text-white mb-0 text-gradient">Wallet-Journal</h1>
+        <p class="text-xs text-eve-muted mt-1">Die letzten 500 Wallet-Buchungen aller Charaktere.</p>
+    </div>
+
+    {% set walletProps = {
+        journalEntries: journalEntriesData,
+        characters: charactersData
+    } %}
+
+    <div class="bg-eve-card border border-eve-border backdrop-blur-md shadow-eve rounded-lg p-5">
+        <div data-react-component="WalletJournal" data-react-props="{{ walletProps|json_encode|e('html_attr') }}"></div>
+    </div>
+</div>
+{% endblock %}

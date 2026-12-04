@@ -25,7 +25,7 @@ class LegacyRedirectController extends AbstractController
         '/personal/market' => 'app_trading_orders',
         '/personal/performance' => 'app_dashboard_performance_ledger',
         '/personal/assets' => 'app_dashboard_assets_overview',
-        '/personal/value-history' => 'app_dashboard_assets_overview',
+        '/personal/value-history' => 'app_dashboard_value_history',
         '/corp/blueprints' => 'app_corp_blueprints',
         '/corp/appraisal' => 'app_order_list',
         '/general/appraisal' => 'app_order_list',
