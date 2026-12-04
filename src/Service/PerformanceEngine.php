@@ -9,6 +9,7 @@ use App\Entity\EveCharacterMarketTransaction;
 use App\Entity\EveCharacterWalletJournalEntry;
 use App\Entity\EveKillmail;
 use App\Entity\PerformanceExclusion;
+use App\Entity\PerformanceManualEntry;
 use App\Entity\TrackingList;
 use App\Entity\TrackingListItem;
 use App\Entity\User;
@@ -23,6 +24,7 @@ class PerformanceEngine
         private readonly EntityManagerInterface $entityManager,
         private readonly SdeService $sdeService,
         private readonly JitaPriceService $jitaPriceService,
+        private readonly PerformanceLedgerAdjuster $ledgerAdjuster,
         \Doctrine\Persistence\ManagerRegistry $doctrine
     ) {
         $this->doctrine = $doctrine;
@@ -38,6 +40,20 @@ class PerformanceEngine
      */
     public function calculateDailyPerformance(User $user, ?\DateTimeImmutable $startDate = null, ?\DateTimeImmutable $endDate = null): array
     {
+        $baseLedger = $this->calculateBaseLedger($user, $startDate, $endDate);
+        $exclusions = $this->entityManager->getRepository(PerformanceExclusion::class)->findBy(['user' => $user]);
+        $manualEntries = $this->entityManager->getRepository(PerformanceManualEntry::class)->findBy(['user' => $user]);
+
+        return $this->ledgerAdjuster->apply($baseLedger['ledger'], $baseLedger['rangeStart'], $exclusions, $manualEntries);
+    }
+
+    /**
+     * Calculates the daily ledger from synced ESI data only, without exclusions and manual entries.
+     *
+     * @return array{ledger: array, rangeStart: string}
+     */
+    public function calculateBaseLedger(User $user, ?\DateTimeImmutable $startDate = null, ?\DateTimeImmutable $endDate = null): array
+    {
         if ($startDate === null) {
             $startDate = (new \DateTimeImmutable('-90 days'))->setTime(0, 0, 0);
         }
@@ -48,28 +64,12 @@ class PerformanceEngine
         // 1. Get user's characters
         $characters = $this->entityManager->getRepository(EveCharacter::class)->findBy(['user' => $user]);
         if (empty($characters)) {
-            return [];
+            return ['ledger' => [], 'rangeStart' => $startDate->format('Y-m-d')];
         }
 
         // Get tracked type IDs for filtering
         $trackedTypeIds = $this->_getTrackedTypeIds();
         $trackedTypeIdsMap = array_fill_keys($trackedTypeIds, true);
-
-        // Fetch exclusions for the user
-        $exclusions = $this->entityManager->getRepository(PerformanceExclusion::class)->findBy(['user' => $user]);
-        $exclusionMap = [];
-        /** @var PerformanceExclusion $ex */
-        foreach ($exclusions as $ex) {
-            $exDateStr = $ex->getDate()->format('Y-m-d');
-            $exKey = sprintf(
-                '%s_%s_%s_%s',
-                $exDateStr,
-                $ex->getCategory(),
-                $ex->getTypeName(),
-                $ex->getCharacterName()
-            );
-            $exclusionMap[$exKey] = true;
-        }
 
         // Query the earliest asset change date for each character
         $minAssetChangeDates = [];
@@ -210,17 +210,6 @@ class PerformanceEngine
             ->andWhere('k.killmailTime >= :start')
             ->andWhere('k.killmailTime <= :end')
             ->setParameter('characters', $characters)
-            ->setParameter('start', $queryStartDate)
-            ->setParameter('end', $endDate)
-            ->getQuery()
-            ->getResult();
-
-        // 5b. Fetch manual performance entries in the range
-        $manualEntries = $this->entityManager->getRepository(\App\Entity\PerformanceManualEntry::class)->createQueryBuilder('m')
-            ->where('m.user = :user')
-            ->andWhere('m.date >= :start')
-            ->andWhere('m.date <= :end')
-            ->setParameter('user', $user)
             ->setParameter('start', $queryStartDate)
             ->setParameter('end', $endDate)
             ->getQuery()
@@ -419,14 +408,6 @@ class PerformanceEngine
             }
         }
 
-        // Aggregate manual entries: [date][] => entry
-        $manualEntryAgg = [];
-        /** @var \App\Entity\PerformanceManualEntry $entry */
-        foreach ($manualEntries as $entry) {
-            $dateStr = $entry->getDate()->format('Y-m-d');
-            $manualEntryAgg[$dateStr][] = $entry;
-        }
-
         // Mined ore/ice is valued as its compressed type (1:1); gas stays raw since it is reacted, not compressed
         $minedTypeIds = [];
         /** @var EveCharacterMiningRecord $record */
@@ -468,10 +449,23 @@ class PerformanceEngine
         }
 
         $killmailDates = [];
+        $killmailsByDate = [];
         /** @var EveKillmail $km */
         foreach ($killmails as $km) {
-            $killmailDates[] = $km->getKillmailTime()->format('Y-m-d');
+            $killmailDateStr = $km->getKillmailTime()->format('Y-m-d');
+            $killmailDates[] = $killmailDateStr;
+            $killmailsByDate[$killmailDateStr][] = $km;
         }
+
+        $journalEntriesByDate = [];
+        /** @var EveCharacterWalletJournalEntry $entry */
+        foreach ($journalEntries as $entry) {
+            $journalEntriesByDate[$entry->getDate()->format('Y-m-d')][] = $entry;
+        }
+
+        $attributedCharacters = $this->_buildAttributedCharacterMap($assetChanges, $compressionMap);
+        // Characters are never empty here (early return above)
+        $fallbackCharacterName = reset($characterMap)->getName();
 
         // 11. Combine and calculate net items gained
         $dates = array_unique(array_merge(
@@ -480,7 +474,6 @@ class PerformanceEngine
             array_keys($marketBuyAgg),
             array_keys($marketSellAgg),
             array_keys($contractRecAgg),
-            array_keys($manualEntryAgg),
             $killmailDates,
             $miningDates
         ));
@@ -512,10 +505,7 @@ class PerformanceEngine
             // A. Process wallet journal rewards first (aggregated by character and type per day)
             $dayRewards = [];
             /** @var EveCharacterWalletJournalEntry $entry */
-            foreach ($journalEntries as $entry) {
-                if ($entry->getDate()->format('Y-m-d') !== $dateStr) {
-                    continue;
-                }
+            foreach ($journalEntriesByDate[$dateStr] ?? [] as $entry) {
                 
                 $charId = $entry->getCharacter()->getId();
                 $cutoff = $effectiveCutoffs[$charId] ?? null;
@@ -538,12 +528,6 @@ class PerformanceEngine
                     'daily_goal_payouts' => 'Tägliche Belohnung (Daily Goal)',
                     default => 'Auszahlung'
                 };
-
-                // Check exclusion for this wallet reward group
-                $exKey = sprintf('%s_%s_%s_%s', $dateStr, 'wallet_rewards', $rewardName, $charName);
-                if (isset($exclusionMap[$exKey])) {
-                    continue;
-                }
 
                 $aggKey = $charId . '_' . $refType;
                 if (!isset($dayRewards[$aggKey])) {
@@ -570,35 +554,6 @@ class PerformanceEngine
                 $dayData['details'][] = $rewardData;
             }
 
-            // B. Process manual entries
-            if (isset($manualEntryAgg[$dateStr])) {
-                /** @var \App\Entity\PerformanceManualEntry $entry */
-                foreach ($manualEntryAgg[$dateStr] as $entry) {
-                    $amount = (float)$entry->getAmount();
-                    $cat = $entry->getCategory();
-                    $charName = $entry->getCharacter() ? $entry->getCharacter()->getName() : 'Manuelle Buchung';
-
-                    if (isset($dayData['summary']['byCategory'][$cat])) {
-                        $dayData['summary']['byCategory'][$cat] += $amount;
-                    } else {
-                        $dayData['summary']['byCategory']['other'] += $amount;
-                    }
-                    $dayData['summary']['totalValue'] += $amount;
-
-                    $dayData['details'][] = [
-                        'character' => $charName,
-                        'category' => $cat,
-                        'typeName' => $entry->getDescription(),
-                        'quantity' => 1,
-                        'price' => $amount,
-                        'totalValue' => $amount,
-                        'isWallet' => false,
-                        'typeId' => 0,
-                        'manualEntryId' => $entry->getId()
-                    ];
-                }
-            }
-
             // C. Process mining records
             if (isset($miningAgg[$dateStr])) {
                 foreach ($miningAgg[$dateStr] as $rawTid => $charMap) {
@@ -620,13 +575,6 @@ class PerformanceEngine
 
                     foreach ($charMap as $charName => $qty) {
                         if ($qty <= 0) {
-                            continue;
-                        }
-
-                        $exKey = sprintf('%s_%s_%s_%s', $dateStr, $category, $meta['name'], $charName);
-                        // Older exclusions were stored with the raw (uncompressed) name
-                        $legacyExKey = sprintf('%s_%s_%s_%s', $dateStr, $category, preg_replace('/^Compressed /', '', $meta['name']), $charName);
-                        if (isset($exclusionMap[$exKey]) || isset($exclusionMap[$legacyExKey])) {
                             continue;
                         }
 
@@ -657,31 +605,6 @@ class PerformanceEngine
                 isset($marketSellAgg[$dateStr]) ? array_keys($marketSellAgg[$dateStr]) : [],
                 isset($contractRecAgg[$dateStr]) ? array_keys($contractRecAgg[$dateStr]) : []
             ));
-
-            // To attribute items to characters, we can check which character had the maximum positive change for this item.
-            $getAttributedCharacter = function(int $rawTid, string $dateStr) use ($assetChanges, $compressionMap, $characterMap) {
-                $maxQty = 0;
-                $bestCharName = null;
-                foreach ($assetChanges as $change) {
-                    if ($change->getLoggedAt()->format('Y-m-d') === $dateStr) {
-                        $tid = $change->getTypeId();
-                        $comp = $compressionMap[$tid] ?? ['typeId' => $tid, 'ratio' => 1];
-                        if ($comp['typeId'] === $rawTid) {
-                            $qty = (int)$change->getQuantity() * $comp['ratio'];
-                            if ($qty > $maxQty) {
-                                $maxQty = $qty;
-                                $bestCharName = $change->getCharacter()->getName();
-                            }
-                        }
-                    }
-                }
-                // @phpstan-ignore empty.variable (defensive: reset() on an empty map would return false)
-                if ($bestCharName === null && !empty($characterMap)) {
-                    $firstChar = reset($characterMap);
-                    $bestCharName = $firstChar->getName();
-                }
-                return $bestCharName ?? 'Unbekannter Charakter';
-            };
 
             foreach ($tidsForDate as $rawTid) {
                 // Skip gas and ore_ice items since they are processed via mining records
@@ -774,13 +697,7 @@ class PerformanceEngine
                     $category = 'hacking_salvage';
                 }
 
-                $attributedChar = $getAttributedCharacter($rawTid, $dateStr);
-
-                // Exclude check
-                $exKey = sprintf('%s_%s_%s_%s', $dateStr, $category, $meta['name'], $attributedChar);
-                if (isset($exclusionMap[$exKey])) {
-                    continue;
-                }
+                $attributedChar = $attributedCharacters[$dateStr][$rawTid] ?? $fallbackCharacterName;
 
                 $dayData['summary']['byCategory'][$category] += $totalValue;
                 $dayData['summary']['totalValue'] += $totalValue;
@@ -799,10 +716,7 @@ class PerformanceEngine
 
             // E. Process ship losses (Killmails where isLoss = true)
             /** @var EveKillmail $km */
-            foreach ($killmails as $km) {
-                if ($km->getKillmailTime()->format('Y-m-d') !== $dateStr) {
-                    continue;
-                }
+            foreach ($killmailsByDate[$dateStr] ?? [] as $km) {
 
                 $charId = $km->getCharacter()->getId();
                 $cutoff = $effectiveCutoffs[$charId] ?? null;
@@ -817,12 +731,6 @@ class PerformanceEngine
                     'name' => 'Ship #' . $shipTypeId
                 ];
                 $shipName = $shipMeta['name'];
-
-                // Exclude check
-                $exKey = sprintf('%s_%s_%s_%s', $dateStr, 'ship_losses', 'Verlust: ' . $shipName, $charName);
-                if (isset($exclusionMap[$exKey])) {
-                    continue;
-                }
                 
                 // Calculate loss value based on global prices for the ship hull and all equipped/carried items
                 $shipPrice = $globalPrices[$shipTypeId] ?? 0.0;
@@ -881,7 +789,33 @@ class PerformanceEngine
 
         // Return sorted descending by date
         krsort($filteredLedger);
-        return $filteredLedger;
+        return ['ledger' => $filteredLedger, 'rangeStart' => $startStr];
+    }
+
+    /**
+     * Attributes each item per day to the character with the largest positive asset change (first one wins on ties).
+     *
+     * @param EveCharacterAssetChange[] $assetChanges
+     * @return array<string, array<int, string>> [date][rawTypeId] => character name
+     */
+    private function _buildAttributedCharacterMap(array $assetChanges, array $compressionMap): array
+    {
+        $maxQuantities = [];
+        $attributedCharacters = [];
+        foreach ($assetChanges as $change) {
+            $dateStr = $change->getLoggedAt()->format('Y-m-d');
+            $typeId = $change->getTypeId();
+            $compression = $compressionMap[$typeId] ?? ['typeId' => $typeId, 'ratio' => 1];
+            $rawTypeId = $compression['typeId'];
+            $quantity = (int)$change->getQuantity() * $compression['ratio'];
+
+            if ($quantity > ($maxQuantities[$dateStr][$rawTypeId] ?? 0)) {
+                $maxQuantities[$dateStr][$rawTypeId] = $quantity;
+                $attributedCharacters[$dateStr][$rawTypeId] = $change->getCharacter()->getName();
+            }
+        }
+
+        return $attributedCharacters;
     }
 
     /**

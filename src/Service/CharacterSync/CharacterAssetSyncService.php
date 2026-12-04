@@ -32,13 +32,16 @@ class CharacterAssetSyncService
         private readonly LoggerInterface $logger
     ) {}
 
-    public function sync(EveCharacter $character): void
+    /**
+     * @return bool true if fresh asset data was stored, false while the ESI response is still cached
+     */
+    public function sync(EveCharacter $character): bool
     {
         $this->logger->debug(sprintf('[Cron] Syncing assets for character %s...', $character->getName()));
 
         $allAssets = $this->_fetchAssets($character);
         if ($allAssets === null) {
-            return;
+            return false;
         }
 
         foreach ($this->_collectPersonalCorpAssets($character) as $personalCorpAsset) {
@@ -70,6 +73,8 @@ class CharacterAssetSyncService
             count($allAssets),
             $character->getName()
         ));
+
+        return true;
     }
 
     /**

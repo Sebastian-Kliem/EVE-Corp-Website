@@ -9,7 +9,7 @@ use App\Service\CharacterSync\CharacterProfileSyncService;
 use App\Service\CharacterSync\CorpAssetSyncService;
 use App\Service\CharacterSync\MarketOrderSyncService;
 use App\Service\CharacterSync\WalletSyncService;
-use App\Service\PerformanceLedgerCache;
+use App\Service\PerformanceLedgerStore;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Psr\Log\LoggerInterface;
@@ -27,7 +27,7 @@ class UpdateCharacterDataTask implements CronTaskInterface
         private readonly MarketOrderSyncService $marketOrderSyncService,
         private readonly CorpAssetSyncService $corpAssetSyncService,
         private readonly CharacterAssetSyncService $characterAssetSyncService,
-        private readonly PerformanceLedgerCache $performanceLedgerCache,
+        private readonly PerformanceLedgerStore $performanceLedgerStore,
         private readonly LoggerInterface $logger
     ) {}
 
@@ -111,9 +111,9 @@ class UpdateCharacterDataTask implements CronTaskInterface
 
             // Sync Assets (Inventory)
             try {
-                $this->characterAssetSyncService->sync($character);
+                $assetsUpdated = $this->characterAssetSyncService->sync($character);
                 $userId = $character->getUser()?->getId();
-                if ($userId !== null) {
+                if ($assetsUpdated && $userId !== null) {
                     $syncedUserIds[$userId] = true;
                 }
             } catch (\Exception $e) {
@@ -127,23 +127,23 @@ class UpdateCharacterDataTask implements CronTaskInterface
         }
 
         $this->_ensureEntityManagerOpen();
-        $this->_warmPerformanceLedgers(array_keys($syncedUserIds));
+        $this->_refreshPerformanceLedgers(array_keys($syncedUserIds));
         $this->logger->info('[Cron] Finished sync-wallet-assets execution.');
     }
 
     /**
      * @param int[] $userIds
      */
-    private function _warmPerformanceLedgers(array $userIds): void
+    private function _refreshPerformanceLedgers(array $userIds): void
     {
         foreach ($userIds as $userId) {
             try {
                 $user = $this->entityManager->find(User::class, $userId);
                 if ($user !== null) {
-                    $this->performanceLedgerCache->warm($user);
+                    $this->performanceLedgerStore->refresh($user);
                 }
             } catch (\Exception $e) {
-                $this->logger->error(sprintf('[Cron] Failed to warm performance ledger for user %d: %s', $userId, $e->getMessage()));
+                $this->logger->error(sprintf('[Cron] Failed to refresh performance ledger for user %d: %s', $userId, $e->getMessage()));
                 $this->_ensureEntityManagerOpen();
             }
         }
