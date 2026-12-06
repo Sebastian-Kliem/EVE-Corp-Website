@@ -6,6 +6,7 @@ use App\Entity\EveCharacter;
 use App\Entity\EveCharacterAsset;
 use App\Entity\EveCorporationAsset;
 use App\Entity\User;
+use App\Repository\EveCharacterAssetRepository;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -140,17 +141,12 @@ class PiStockService
     private function _holdsOnlyPlanetaryCommodities(User $user, int $locationId, array $piTypeIds): bool
     {
         $characters = $this->entityManager->getRepository(EveCharacter::class)->findBy(['user' => $user]);
-        $typeIds = $this->entityManager->getRepository(EveCharacterAsset::class)->createQueryBuilder('a')
-            ->select('DISTINCT a.typeId')
-            ->where('a.character IN (:characters)')
-            ->andWhere('a.locationId = :locationId')
-            ->setParameter('characters', $characters)
-            ->setParameter('locationId', $locationId)
-            ->getQuery()
-            ->getSingleColumnResult();
+        /** @var EveCharacterAssetRepository $assetRepository */
+        $assetRepository = $this->entityManager->getRepository(EveCharacterAsset::class);
+        $typeIds = $assetRepository->findDistinctTypeIdsAtLocation($characters, $locationId);
 
         foreach ($typeIds as $typeId) {
-            if (!isset($piTypeIds[(int)$typeId])) {
+            if (!isset($piTypeIds[$typeId])) {
                 return false;
             }
         }

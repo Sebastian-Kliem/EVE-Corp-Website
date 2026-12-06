@@ -51,4 +51,33 @@ class EveCharacterAssetRepository extends ServiceEntityRepository
 
         return $typeQuantities;
     }
+
+    /**
+     * Distinct type IDs the given characters store directly in a location.
+     *
+     * @param EveCharacter[] $characters
+     * @return list<int>
+     */
+    public function findDistinctTypeIdsAtLocation(array $characters, int $locationId): array
+    {
+        if ($characters === []) {
+            return [];
+        }
+
+        $typeIds = $this->createQueryBuilder('a')
+            ->select('DISTINCT a.typeId')
+            ->where('a.character IN (:characters)')
+            ->andWhere('a.locationId = :locationId')
+            ->setParameter('characters', $characters)
+            ->setParameter('locationId', $locationId)
+            ->getQuery()
+            ->getSingleColumnResult();
+
+        $result = [];
+        foreach ($typeIds as $typeId) {
+            $result[] = (int)$typeId;
+        }
+
+        return $result;
+    }
 }
