@@ -6,6 +6,8 @@
 {% set reactProps = {
     charactersList: charactersList,
     apiDataUrl: path('app_dashboard_pi_data'),
+    stockUrl: path('app_dashboard_pi_stock'),
+    stockTargetsUrl: path('app_dashboard_pi_stock_targets'),
     imagePaths: {
         types: path('app_eve_image_proxy', { category: 'types', id: 12345, action: 'icon' }),
         characters: path('app_eve_image_proxy', { category: 'characters', id: 12345, action: 'portrait' })

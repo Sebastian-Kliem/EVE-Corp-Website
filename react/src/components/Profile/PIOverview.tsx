@@ -1,5 +1,6 @@
 import React, {useState, useEffect} from 'react';
 import PIRouteVisualizer from './PIRouteVisualizer';
+import PIStockOverview from './PIStockOverview';
 
 interface CharacterListItem {
     id: number;
@@ -353,6 +354,8 @@ const analyzePlanet = (planet: PlanetData, routes: any[] = []): Bottleneck[] => 
 interface PIOverviewProps {
     charactersList: CharacterListItem[];
     apiDataUrl: string;
+    stockUrl: string;
+    stockTargetsUrl: string;
     imagePaths: {
         types: string;
         characters: string;
@@ -490,15 +493,38 @@ function UnassignedPocoRow({
     );
 }
 
+type PiView = 'planets' | 'stock';
+const VIEW_STORAGE_KEY = 'pi_overview_view';
+
+function readStoredView(): PiView {
+    try {
+        return window.localStorage.getItem(VIEW_STORAGE_KEY) === 'stock' ? 'stock' : 'planets';
+    } catch {
+        return 'planets';
+    }
+}
+
 export default function PIOverview({
                                        charactersList,
                                        apiDataUrl,
+                                       stockUrl,
+                                       stockTargetsUrl,
                                        imagePaths,
                                        jwtToken,
                                    }: PIOverviewProps) {
     const [loading, setLoading] = useState(true);
     const [piData, setPiData] = useState<CharacterPiData[]>([]);
     const [error, setError] = useState<string | null>(null);
+    const [activeView, setActiveView] = useState<PiView>(() => readStoredView());
+
+    const changeView = (view: PiView) => {
+        setActiveView(view);
+        try {
+            window.localStorage.setItem(VIEW_STORAGE_KEY, view);
+        } catch {
+            // Storage unavailable, the tab just is not remembered
+        }
+    };
 
     // Filter states
     const [searchQuery, setSearchQuery] = useState('');
@@ -688,21 +714,40 @@ export default function PIOverview({
 
 
 
+            <div className="flex gap-2 mb-6 border-b border-eve-border">
+                {([['planets', 'Planeten'], ['stock', 'Lagerbestand']] as [PiView, string][]).map(([view, label]) => (
+                    <button
+                        key={view}
+                        type="button"
+                        className={`px-4 py-2 -mb-px border-b-2 text-sm font-semibold ${
+                            activeView === view ? 'border-eve-primary text-eve-primary' : 'border-transparent text-eve-muted hover:text-slate-200'
+                        }`}
+                        onClick={() => changeView(view)}
+                    >
+                        {label}
+                    </button>
+                ))}
+            </div>
+
+            {activeView === 'stock' && (
+                <PIStockOverview stockUrl={stockUrl} stockTargetsUrl={stockTargetsUrl} getTypeIconUrl={getTypeIconUrl} />
+            )}
+
             {/* Loading / Error states */}
-            {loading && (
+            {activeView === 'planets' && loading && (
                 <div className="flex flex-col items-center justify-center p-16 text-eve-muted gap-4">
                     <div className="w-10 h-10 border-4 border-eve-primary/10 border-t-eve-primary rounded-full animate-spin"></div>
                     <p>Lade Planeten und API-Daten von ESI...</p>
                 </div>
             )}
 
-            {error && (
+            {activeView === 'planets' && error && (
                 <div className="p-4 rounded-md mb-8 bg-rose-500/10 border border-rose-500/30 text-rose-400">
                     <strong>Fehler:</strong> {error}
                 </div>
             )}
 
-            {!loading && !error && (
+            {activeView === 'planets' && !loading && !error && (
                 <div className="pi-content">
 
                     <div className="flex flex-col gap-8">

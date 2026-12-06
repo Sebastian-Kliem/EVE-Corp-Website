@@ -6,9 +6,11 @@ use App\Entity\User;
 use App\Entity\EveCharacter;
 use App\Entity\EveCharacterPi;
 use App\Service\PiSimulationService;
+use App\Service\PiStockService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
@@ -19,7 +21,8 @@ class PiController extends AbstractController
 {
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
-        private readonly PiSimulationService $piSimulationService
+        private readonly PiSimulationService $piSimulationService,
+        private readonly PiStockService $piStockService
     ) {}
 
     #[Route('', name: 'app_dashboard_pi_overview', methods: ['GET'])]
@@ -79,6 +82,36 @@ class PiController extends AbstractController
         return $this->render('industry/pi.html.twig', [
             'charactersList' => $charactersList,
         ]);
+    }
+
+    #[Route('/stock', name: 'app_dashboard_pi_stock', methods: ['GET'])]
+    public function getStock(): JsonResponse
+    {
+        $currentUser = $this->getUser();
+        if (!$currentUser instanceof User) {
+            return new JsonResponse(['error' => 'Unauthorized'], Response::HTTP_UNAUTHORIZED);
+        }
+
+        return new JsonResponse($this->piStockService->getStockOverview($currentUser));
+    }
+
+    #[Route('/stock/targets', name: 'app_dashboard_pi_stock_targets', methods: ['POST'])]
+    public function saveStockTargets(Request $request): JsonResponse
+    {
+        $currentUser = $this->getUser();
+        if (!$currentUser instanceof User) {
+            return new JsonResponse(['error' => 'Unauthorized'], Response::HTTP_UNAUTHORIZED);
+        }
+
+        $body = json_decode($request->getContent(), true);
+        if (!is_array($body) || !isset($body['targets']) || !is_array($body['targets'])) {
+            return new JsonResponse(['error' => 'Ungültige Sollbestände.'], Response::HTTP_BAD_REQUEST);
+        }
+
+        $currentUser->setPiStockTargets($body['targets']);
+        $this->entityManager->flush();
+
+        return new JsonResponse(['targets' => $currentUser->getPiStockTargets()]);
     }
 
     #[Route('/data', name: 'app_dashboard_pi_data', methods: ['GET'])]

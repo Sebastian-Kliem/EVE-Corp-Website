@@ -35,9 +35,11 @@ class OwnedStockService
     /**
      * @param int[] $typeIds
      * @param bool $canSeeAllCorpHangars CEO/admin, ignores the hangar visibility settings
-     * @return array<int, array{total: int, locations: list<array{location: string, system: ?string, path: string, owner: string, quantity: int}>}>
+     * @param bool $includeSharedCorpHangars false counts only own characters and personal corp hangars
+     * @param bool $includeShipCargo true also counts items in cargo holds of the user's ships
+     * @return array<int, array{total: int, locations: list<array{locationId: int, location: string, system: ?string, path: string, owner: string, quantity: int}>}>
      */
-    public function getOwnedStock(User $user, array $typeIds, bool $canSeeAllCorpHangars = false): array
+    public function getOwnedStock(User $user, array $typeIds, bool $canSeeAllCorpHangars = false, bool $includeSharedCorpHangars = true, bool $includeShipCargo = false): array
     {
         $typeIds = array_values(array_unique(array_filter($typeIds)));
         if ($typeIds === []) {
@@ -50,8 +52,8 @@ class OwnedStockService
         }
 
         $entries = [];
-        $this->_collectCharacterStock($characters, $typeIds, $entries);
-        $this->_collectCorpStock($user, $characters, $typeIds, $canSeeAllCorpHangars, $entries);
+        $this->_collectCharacterStock($characters, $typeIds, $includeShipCargo, $entries);
+        $this->_collectCorpStock($user, $characters, $typeIds, $canSeeAllCorpHangars, $includeSharedCorpHangars, $entries);
 
         return $this->_groupEntries($entries);
     }
@@ -59,9 +61,9 @@ class OwnedStockService
     /**
      * @param EveCharacter[] $characters
      * @param int[] $typeIds
-     * @param list<array{typeId: int, location: string, system: ?string, path: string, owner: string, quantity: int}> $entries
+     * @param list<array{typeId: int, locationId: int, location: string, system: ?string, path: string, owner: string, quantity: int}> $entries
      */
-    private function _collectCharacterStock(array $characters, array $typeIds, array &$entries): void
+    private function _collectCharacterStock(array $characters, array $typeIds, bool $includeShipCargo, array &$entries): void
     {
         $assets = $this->entityManager->getRepository(EveCharacterAsset::class)->createQueryBuilder('a')
             ->where('a.character IN (:characters)')
@@ -89,7 +91,7 @@ class OwnedStockService
             while (isset($parentsByItemId[$rootLocationId]) && $depth < self::MAX_NESTING_DEPTH) {
                 $parent = $parentsByItemId[$rootLocationId];
                 // Cargo, drone bay and other ship hangars are not stock either
-                if ($this->sdeService->isShip((int)$parent->getTypeId())) {
+                if (!$includeShipCargo && $this->sdeService->isShip((int)$parent->getTypeId())) {
                     $isInsideShip = true;
                     break;
                 }
@@ -103,6 +105,7 @@ class OwnedStockService
 
             $entries[] = $this->_buildEntry(
                 (int)$asset->getTypeId(),
+                (int)$rootLocationId,
                 $this->locationService->resolveLocation($rootLocationId, $character),
                 $this->_formatPath($containerNames, (bool)$asset->isBlueprintCopy()),
                 (string)$character?->getName(),
@@ -155,9 +158,9 @@ class OwnedStockService
      *
      * @param EveCharacter[] $characters
      * @param int[] $typeIds
-     * @param list<array{typeId: int, location: string, system: ?string, path: string, owner: string, quantity: int}> $entries
+     * @param list<array{typeId: int, locationId: int, location: string, system: ?string, path: string, owner: string, quantity: int}> $entries
      */
-    private function _collectCorpStock(User $user, array $characters, array $typeIds, bool $canSeeAllCorpHangars, array &$entries): void
+    private function _collectCorpStock(User $user, array $characters, array $typeIds, bool $canSeeAllCorpHangars, bool $includeSharedCorpHangars, array &$entries): void
     {
         $visibleHangars = $canSeeAllCorpHangars ? null : $this->corpHangarVisibilityService->getVisibleHangars($user);
         $wantedTypeIds = array_flip($typeIds);
@@ -176,9 +179,14 @@ class OwnedStockService
             foreach ($resolved['roots'] as $root) {
                 $rootLabel = $this->_corpHangarLabel($root->getLocationFlag(), $divisionNames, true);
                 $resolvedLocation = $this->locationService->resolveLocation((int)$root->getLocationId(), $syncCharacter);
+                $resolvedLocation['id'] = (int)$root->getLocationId();
                 $this->_collectCorpBranch($root, [], $resolved['nested'], $wantedTypeIds, $resolvedLocation, $rootLabel, $skippedItemIds, $entries);
                 // Already counted as personal stock, the shared hangar walk below must not count it again
                 $skippedItemIds[$root->getItemId()] = true;
+            }
+
+            if (!$includeSharedCorpHangars) {
+                continue;
             }
 
             foreach ($corpAssets as $asset) {
@@ -187,6 +195,7 @@ class OwnedStockService
                 }
                 $rootLabel = $this->_corpHangarLabel($asset->getLocationFlag(), $divisionNames, false);
                 $resolvedLocation = $this->locationService->resolveLocation((int)$asset->getLocationId(), $syncCharacter);
+                $resolvedLocation['id'] = (int)$asset->getLocationId();
                 $this->_collectCorpBranch($asset, [], $resolved['nested'], $wantedTypeIds, $resolvedLocation, $rootLabel, $skippedItemIds, $entries);
             }
         }
@@ -225,7 +234,7 @@ class OwnedStockService
      * @param array<int, int> $wantedTypeIds
      * @param array<string, mixed> $resolvedLocation
      * @param array<int, true> $skippedItemIds
-     * @param list<array{typeId: int, location: string, system: ?string, path: string, owner: string, quantity: int}> $entries
+     * @param list<array{typeId: int, locationId: int, location: string, system: ?string, path: string, owner: string, quantity: int}> $entries
      */
     private function _collectCorpBranch(EveCorporationAsset $asset, array $containerNames, array $nested, array $wantedTypeIds, array $resolvedLocation, string $rootLabel, array $skippedItemIds, array &$entries): void
     {
@@ -236,6 +245,7 @@ class OwnedStockService
         if (isset($wantedTypeIds[$asset->getTypeId()]) && !$this->_isAssembledShip((int)$asset->getTypeId(), $asset->isSingleton())) {
             $entries[] = $this->_buildEntry(
                 (int)$asset->getTypeId(),
+                (int)($resolvedLocation['id'] ?? 0),
                 $resolvedLocation,
                 $this->_formatPath($containerNames, (bool)$asset->isBlueprintCopy()),
                 $rootLabel,
@@ -282,8 +292,8 @@ class OwnedStockService
     /**
      * Sums entries with the same type, location, path and owner.
      *
-     * @param list<array{typeId: int, location: string, system: ?string, path: string, owner: string, quantity: int}> $entries
-     * @return array<int, array{total: int, locations: list<array{location: string, system: ?string, path: string, owner: string, quantity: int}>}>
+     * @param list<array{typeId: int, locationId: int, location: string, system: ?string, path: string, owner: string, quantity: int}> $entries
+     * @return array<int, array{total: int, locations: list<array{locationId: int, location: string, system: ?string, path: string, owner: string, quantity: int}>}>
      */
     private function _groupEntries(array $entries): array
     {
@@ -316,12 +326,13 @@ class OwnedStockService
 
     /**
      * @param array<string, mixed> $resolvedLocation
-     * @return array{typeId: int, location: string, system: ?string, path: string, owner: string, quantity: int}
+     * @return array{typeId: int, locationId: int, location: string, system: ?string, path: string, owner: string, quantity: int}
      */
-    private function _buildEntry(int $typeId, array $resolvedLocation, string $path, string $owner, int $quantity): array
+    private function _buildEntry(int $typeId, int $locationId, array $resolvedLocation, string $path, string $owner, int $quantity): array
     {
         return [
             'typeId' => $typeId,
+            'locationId' => $locationId,
             'location' => (string)($resolvedLocation['name'] ?? 'Unbekannter Ort'),
             'system' => isset($resolvedLocation['systemName']) ? (string)$resolvedLocation['systemName'] : null,
             'path' => $path,

@@ -14,6 +14,9 @@ class SdeService
     public const KSPACE_MIN_SYSTEM_ID = 30000000;
     public const KSPACE_MAX_SYSTEM_ID = 30999999;
 
+    // Planetary commodity groups: raw resources (P0) up to advanced commodities (P4)
+    private const PLANETARY_TIER_BY_GROUP = [1032 => 0, 1033 => 0, 1035 => 0, 1042 => 1, 1034 => 2, 1040 => 3, 1041 => 4];
+
     private Connection $connection;
     private array $nameCache = [];
     private ?array $skillCatalog = null;
@@ -796,6 +799,37 @@ class SdeService
         } catch (\Exception $e) {
             return null;
         }
+    }
+
+    /**
+     * All published planetary commodities with their processing tier (0 = raw resource, 4 = advanced).
+     *
+     * @return list<array{typeId: int, name: string, tier: int}>
+     */
+    public function getPlanetaryCommodities(): array
+    {
+        try {
+            $rows = $this->connection->fetchAllAssociative(
+                'SELECT t.typeID, t.typeName, t.groupID FROM invTypes t
+                 WHERE t.published = 1 AND t.groupID IN (:groupIds)
+                 ORDER BY t.typeName',
+                ['groupIds' => array_keys(self::PLANETARY_TIER_BY_GROUP)],
+                ['groupIds' => ArrayParameterType::INTEGER]
+            );
+        } catch (\Exception $e) {
+            return [];
+        }
+
+        $commodities = [];
+        foreach ($rows as $row) {
+            $commodities[] = [
+                'typeId' => (int)$row['typeID'],
+                'name' => (string)$row['typeName'],
+                'tier' => self::PLANETARY_TIER_BY_GROUP[(int)$row['groupID']],
+            ];
+        }
+
+        return $commodities;
     }
 
     /**

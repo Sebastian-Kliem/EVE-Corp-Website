@@ -23,6 +23,9 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     // Market group and item filter of the station trading list
     public const SETTING_TRADING_STATION_FILTER = 'trading_station_filter';
     public const SETTING_FITTING_EXCLUDED_CHARACTER_IDS = 'fitting_excluded_character_ids';
+    // Wanted stock range per PI tier: [tier => ['min' => int, 'max' => int]], 0 disables a bound
+    public const SETTING_PI_STOCK_TARGETS = 'pi_stock_targets';
+    public const PI_TIERS = [0, 1, 2, 3, 4];
     public const STATION_FILTER_ALL = 'all';
     public const STATION_FILTER_ONLY = 'only';
     public const STATION_FILTER_EXCEPT = 'except';
@@ -371,6 +374,39 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     public function isFittingCharacterExcluded(int $characterId): bool
     {
         return in_array($characterId, $this->getFittingExcludedCharacterIds(), true);
+    }
+
+    /**
+     * @return array<int, array{min: int, max: int}>
+     */
+    public function getPiStockTargets(): array
+    {
+        return self::_normalizePiStockTargets($this->getSetting(self::SETTING_PI_STOCK_TARGETS, []));
+    }
+
+    /**
+     * @param array<mixed> $targets
+     */
+    public function setPiStockTargets(array $targets): static
+    {
+        return $this->setSetting(self::SETTING_PI_STOCK_TARGETS, self::_normalizePiStockTargets($targets));
+    }
+
+    /**
+     * @return array<int, array{min: int, max: int}>
+     */
+    private static function _normalizePiStockTargets(mixed $targets): array
+    {
+        $normalized = [];
+        foreach (self::PI_TIERS as $tier) {
+            $tierTargets = is_array($targets) && isset($targets[$tier]) && is_array($targets[$tier]) ? $targets[$tier] : [];
+            $normalized[$tier] = [
+                'min' => max(0, (int)($tierTargets['min'] ?? 0)),
+                'max' => max(0, (int)($tierTargets['max'] ?? 0)),
+            ];
+        }
+
+        return $normalized;
     }
 
     private static function _toPositiveIntList(mixed $values): array
