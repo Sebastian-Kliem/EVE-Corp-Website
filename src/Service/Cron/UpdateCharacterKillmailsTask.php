@@ -5,6 +5,7 @@ namespace App\Service\Cron;
 use App\Entity\EveCharacter;
 use App\Entity\EveKillmail;
 use App\Service\Esi\EsiClient;
+use App\Service\PerformanceLedgerStore;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
 
@@ -13,6 +14,7 @@ class UpdateCharacterKillmailsTask implements CronTaskInterface
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly EsiClient $esiClient,
+        private readonly PerformanceLedgerStore $performanceLedgerStore,
         private readonly LoggerInterface $logger
     ) {}
 
@@ -29,13 +31,18 @@ class UpdateCharacterKillmailsTask implements CronTaskInterface
 
         $this->logger->info(sprintf('[Cron] Starting sync-killmails for %d characters.', count($characters)));
 
+        $syncedUserIds = [];
         foreach ($characters as $character) {
             if (empty($character->getRefreshToken())) {
                 continue;
             }
 
             try {
-                $this->_syncKillmails($character);
+                $newLossStored = $this->_syncKillmails($character);
+                $userId = $character->getUser()?->getId();
+                if ($newLossStored && $userId !== null) {
+                    $syncedUserIds[$userId] = true;
+                }
             } catch (\Exception $e) {
                 $this->logger->error(sprintf(
                     '[Cron] Failed to sync killmails for character %s (%d): %s',
@@ -46,10 +53,14 @@ class UpdateCharacterKillmailsTask implements CronTaskInterface
             }
         }
 
+        $this->performanceLedgerStore->refreshUsers(array_keys($syncedUserIds));
         $this->logger->info('[Cron] Finished sync-killmails execution.');
     }
 
-    private function _syncKillmails(EveCharacter $character): void
+    /**
+     * @return bool true if a new ship loss was stored (losses are part of the performance ledger)
+     */
+    private function _syncKillmails(EveCharacter $character): bool
     {
         $this->logger->debug(sprintf('[Cron] Syncing killmails for character %s...', $character->getName()));
 
@@ -65,7 +76,7 @@ class UpdateCharacterKillmailsTask implements CronTaskInterface
             // If character does not have active/correct scopes, ESI returns 403 Forbidden.
             if ($e->getResponse()->getStatusCode() === 403) {
                 $this->logger->warning(sprintf('[Cron] Character %s lacks permission/scopes for killmails.', $character->getName()));
-                return;
+                return false;
             }
             throw $e;
         }
@@ -74,12 +85,13 @@ class UpdateCharacterKillmailsTask implements CronTaskInterface
             $character->setLastKillmailsUpdate(new \DateTimeImmutable());
             $this->entityManager->flush();
             $this->logger->info(sprintf('[Cron] No killmails found for character %s.', $character->getName()));
-            return;
+            return false;
         }
 
         $storedKillmailIds = $this->_loadStoredKillmailIds($character, $response);
 
         $newKillmailsCount = 0;
+        $newLossesCount = 0;
         $batchSize = 25;
         $i = 0;
         $processedIds = [];
@@ -149,6 +161,9 @@ class UpdateCharacterKillmailsTask implements CronTaskInterface
 
                 $this->entityManager->persist($killmail);
                 $newKillmailsCount++;
+                if ($isLoss) {
+                    $newLossesCount++;
+                }
                 $i++;
 
                 if (($i % $batchSize) === 0) {
@@ -165,6 +180,8 @@ class UpdateCharacterKillmailsTask implements CronTaskInterface
         if ($newKillmailsCount > 0) {
             $this->logger->info(sprintf('[Cron] Synchronized %d new killmails for character %s.', $newKillmailsCount, $character->getName()));
         }
+
+        return $newLossesCount > 0;
     }
 
     /**

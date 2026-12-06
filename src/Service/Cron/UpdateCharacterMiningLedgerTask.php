@@ -5,6 +5,7 @@ namespace App\Service\Cron;
 use App\Entity\EveCharacter;
 use App\Entity\EveCharacterMiningRecord;
 use App\Service\Esi\EsiClient;
+use App\Service\PerformanceLedgerStore;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
 
@@ -13,6 +14,7 @@ class UpdateCharacterMiningLedgerTask implements CronTaskInterface
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly EsiClient $esiClient,
+        private readonly PerformanceLedgerStore $performanceLedgerStore,
         private readonly LoggerInterface $logger
     ) {}
 
@@ -29,13 +31,18 @@ class UpdateCharacterMiningLedgerTask implements CronTaskInterface
 
         $this->logger->info(sprintf('[Cron] Starting sync-mining-ledger for %d characters.', count($characters)));
 
+        $syncedUserIds = [];
         foreach ($characters as $character) {
             if (empty($character->getRefreshToken())) {
                 continue;
             }
 
             try {
-                $this->_syncMiningLedger($character);
+                $recordsUpdated = $this->_syncMiningLedger($character);
+                $userId = $character->getUser()?->getId();
+                if ($recordsUpdated && $userId !== null) {
+                    $syncedUserIds[$userId] = true;
+                }
             } catch (\Exception $e) {
                 $this->logger->error(sprintf(
                     '[Cron] Failed to sync mining ledger for character %s (%d): %s',
@@ -46,10 +53,14 @@ class UpdateCharacterMiningLedgerTask implements CronTaskInterface
             }
         }
 
+        $this->performanceLedgerStore->refreshUsers(array_keys($syncedUserIds));
         $this->logger->info('[Cron] Finished sync-mining-ledger execution.');
     }
 
-    private function _syncMiningLedger(EveCharacter $character): void
+    /**
+     * @return bool true if fresh mining records were stored, false while the ESI response is still cached
+     */
+    private function _syncMiningLedger(EveCharacter $character): bool
     {
         $this->logger->debug(sprintf('[Cron] Syncing mining ledger for character %s...', $character->getName()));
 
@@ -62,7 +73,7 @@ class UpdateCharacterMiningLedgerTask implements CronTaskInterface
 
             if ($response['fromCache']) {
                 $this->logger->info(sprintf('[Cron] Mining ledger for character %s is still cached. Skipping update.', $character->getName()));
-                return;
+                return false;
             }
 
             $allRecords = $response['data'];
@@ -78,7 +89,7 @@ class UpdateCharacterMiningLedgerTask implements CronTaskInterface
             $character->setLastMiningUpdate(new \DateTimeImmutable());
             $this->entityManager->flush();
             $this->logger->info(sprintf('[Cron] No mining records found for character %s.', $character->getName()));
-            return;
+            return false;
         }
 
         // Find oldest date in the ESI response
@@ -133,5 +144,7 @@ class UpdateCharacterMiningLedgerTask implements CronTaskInterface
             $oldestDateStr,
             $character->getName()
         ));
+
+        return true;
     }
 }

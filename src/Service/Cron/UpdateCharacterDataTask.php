@@ -3,7 +3,6 @@
 namespace App\Service\Cron;
 
 use App\Entity\EveCharacter;
-use App\Entity\User;
 use App\Service\CharacterSync\CharacterAssetSyncService;
 use App\Service\CharacterSync\CharacterProfileSyncService;
 use App\Service\CharacterSync\CorpAssetSyncService;
@@ -127,26 +126,8 @@ class UpdateCharacterDataTask implements CronTaskInterface
         }
 
         $this->_ensureEntityManagerOpen();
-        $this->_refreshPerformanceLedgers(array_keys($syncedUserIds));
+        $this->performanceLedgerStore->refreshUsers(array_keys($syncedUserIds));
         $this->logger->info('[Cron] Finished sync-wallet-assets execution.');
-    }
-
-    /**
-     * @param int[] $userIds
-     */
-    private function _refreshPerformanceLedgers(array $userIds): void
-    {
-        foreach ($userIds as $userId) {
-            try {
-                $user = $this->entityManager->find(User::class, $userId);
-                if ($user !== null) {
-                    $this->performanceLedgerStore->refresh($user);
-                }
-            } catch (\Exception $e) {
-                $this->logger->error(sprintf('[Cron] Failed to refresh performance ledger for user %d: %s', $userId, $e->getMessage()));
-                $this->_ensureEntityManagerOpen();
-            }
-        }
     }
 
     private function _loadCharacter(int $characterId): ?EveCharacter

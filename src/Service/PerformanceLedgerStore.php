@@ -7,6 +7,8 @@ use App\Entity\PerformanceLedgerSnapshot;
 use App\Entity\PerformanceManualEntry;
 use App\Entity\User;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\Persistence\ManagerRegistry;
+use Psr\Log\LoggerInterface;
 
 /**
  * Persists the per-user base ledger (refreshed after each asset sync) and applies user adjustments on read.
@@ -14,9 +16,11 @@ use Doctrine\ORM\EntityManagerInterface;
 class PerformanceLedgerStore
 {
     public function __construct(
-        private readonly EntityManagerInterface $entityManager,
+        private EntityManagerInterface $entityManager,
         private readonly PerformanceEngine $performanceEngine,
-        private readonly PerformanceLedgerAdjuster $ledgerAdjuster
+        private readonly PerformanceLedgerAdjuster $ledgerAdjuster,
+        private readonly ManagerRegistry $doctrine,
+        private readonly LoggerInterface $logger
     ) {}
 
     /**
@@ -60,6 +64,39 @@ class PerformanceLedgerStore
         $this->entityManager->flush();
 
         return $snapshot;
+    }
+
+    /**
+     * Recalculates the stored ledgers of the given users; a failure is logged and does not stop the others.
+     *
+     * @param int[] $userIds
+     */
+    public function refreshUsers(array $userIds): void
+    {
+        foreach ($userIds as $userId) {
+            try {
+                $user = $this->entityManager->find(User::class, $userId);
+                if ($user !== null) {
+                    $this->refresh($user);
+                }
+            } catch (\Exception $e) {
+                $this->logger->error(sprintf('[Cron] Failed to refresh performance ledger for user %d: %s', $userId, $e->getMessage()));
+                $this->_ensureEntityManagerOpen();
+            }
+        }
+    }
+
+    private function _ensureEntityManagerOpen(): void
+    {
+        if ($this->entityManager->isOpen()) {
+            return;
+        }
+
+        $entityManager = $this->doctrine->resetManager();
+        if (!$entityManager instanceof EntityManagerInterface) {
+            throw new \LogicException('Default Doctrine manager is not an ORM EntityManager.');
+        }
+        $this->entityManager = $entityManager;
     }
 
     private function _findSnapshot(User $user): ?PerformanceLedgerSnapshot
