@@ -86,9 +86,11 @@ interface PIPlannerProps {
 }
 
 type ResultView = 'flow' | 'materials' | 'deliveries';
+type SaveState = 'saved' | 'pending' | 'saving' | 'error';
 
 const SECONDS_PER_HOUR = 3600;
 const EVALUATE_DELAY_MS = 400;
+const AUTOSAVE_DELAY_MS = 1500;
 const SELECTED_PLAN_STORAGE_KEY = 'pi_planner_plan_id';
 const PLANET_TYPE_LABELS: Record<string, string> = {
     barren: 'Barren',
@@ -167,6 +169,7 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
     const [plans, setPlans] = useState<PlanSummary[]>([]);
     const [plan, setPlan] = useState<Plan | null>(null);
     const [isDirty, setIsDirty] = useState(false);
+    const [saveState, setSaveState] = useState<SaveState>('saved');
     const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
     const [stockByTypeId, setStockByTypeId] = useState<Record<number, number>>({});
     const [error, setError] = useState<string | null>(null);
@@ -174,6 +177,11 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
     const [resultView, setResultView] = useState<ResultView>('flow');
     const [intervalDays, setIntervalDays] = useState(7);
     const evaluateTimer = useRef<number | null>(null);
+    const autosaveTimer = useRef<number | null>(null);
+    // Bumped on every edit, a save only marks the plan clean if nothing changed meanwhile
+    const revision = useRef(0);
+    const latestPlan = useRef<Plan | null>(null);
+    const hasUnsavedChanges = useRef(false);
 
     const schematicsByOutput = useMemo(() => {
         const map: Record<number, Schematic> = {};
@@ -196,6 +204,7 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
             const loaded = await requestJson<Plan>(`${plansUrl}/${planId}`);
             setPlan(loaded);
             setIsDirty(false);
+            setSaveState('saved');
             writeStoredValue(SELECTED_PLAN_STORAGE_KEY, String(planId));
         } catch (loadError) {
             setError(loadError instanceof Error ? loadError.message : 'Plan konnte nicht geladen werden.');
@@ -248,6 +257,92 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
         };
     }, [plan?.planets, plansUrl]);
 
+    useEffect(() => {
+        latestPlan.current = plan;
+        hasUnsavedChanges.current = isDirty;
+    }, [plan, isDirty]);
+
+    const savePlanNow = useCallback(async (planToSave: Plan): Promise<boolean> => {
+        if (autosaveTimer.current !== null) {
+            window.clearTimeout(autosaveTimer.current);
+            autosaveTimer.current = null;
+        }
+        const savedRevision = revision.current;
+        setSaveState('saving');
+        try {
+            const saved = await requestJson<Plan>(`${plansUrl}/${planToSave.id}`, 'PUT', { name: planToSave.name, planets: planToSave.planets });
+            setPlans((current) => current.map((entry) => (entry.id === saved.id ? { ...entry, name: saved.name, planetCount: saved.planetCount, updatedAt: saved.updatedAt } : entry)));
+            if (revision.current === savedRevision) {
+                setIsDirty(false);
+                setSaveState('saved');
+            } else {
+                setSaveState('pending');
+            }
+            return true;
+        } catch {
+            setSaveState('error');
+            return false;
+        }
+    }, [plansUrl]);
+
+    // Save shortly after the last edit
+    useEffect(() => {
+        if (!plan || !isDirty) {
+            return;
+        }
+        if (autosaveTimer.current !== null) {
+            window.clearTimeout(autosaveTimer.current);
+        }
+        autosaveTimer.current = window.setTimeout(() => {
+            autosaveTimer.current = null;
+            savePlanNow(plan);
+        }, AUTOSAVE_DELAY_MS);
+    }, [plan, isDirty, savePlanNow]);
+
+    // Leaving the page or the planner tab must not lose the last edits
+    useEffect(() => {
+        const saveOnLeave = () => {
+            const planToSave = latestPlan.current;
+            if (!planToSave || !hasUnsavedChanges.current) {
+                return;
+            }
+            hasUnsavedChanges.current = false;
+            fetch(`${plansUrl}/${planToSave.id}`, {
+                method: 'PUT',
+                credentials: 'same-origin',
+                keepalive: true,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: planToSave.name, planets: planToSave.planets }),
+            }).catch(() => undefined);
+        };
+        window.addEventListener('pagehide', saveOnLeave);
+        return () => {
+            window.removeEventListener('pagehide', saveOnLeave);
+            if (autosaveTimer.current !== null) {
+                window.clearTimeout(autosaveTimer.current);
+            }
+            saveOnLeave();
+        };
+    }, [plansUrl]);
+
+    // Saves pending edits before another plan is opened, created or deleted
+    const flushPendingSave = async (): Promise<boolean> => {
+        if (!plan || !isDirty) {
+            return true;
+        }
+        const saved = await savePlanNow(plan);
+        if (!saved) {
+            setError('Änderungen konnten nicht gespeichert werden.');
+        }
+        return saved;
+    };
+
+    const markChanged = () => {
+        revision.current++;
+        setIsDirty(true);
+        setSaveState('pending');
+    };
+
     const evaluationWithStock = useMemo(() => {
         if (!evaluation) {
             return null;
@@ -273,14 +368,12 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
 
     const updatePlanets = (updater: (planets: PlanPlanet[]) => PlanPlanet[]) => {
         setPlan((current) => (current ? { ...current, planets: updater(current.planets) } : current));
-        setIsDirty(true);
+        markChanged();
     };
 
     const updatePlanet = (entryId: string, changes: Partial<PlanPlanet>) => {
         updatePlanets((planets) => planets.map((planet) => (planet.id === entryId ? { ...planet, ...changes } : planet)));
     };
-
-    const confirmDiscard = () => !isDirty || window.confirm('Ungespeicherte Änderungen verwerfen?');
 
     const runAction = async (action: () => Promise<void>) => {
         setBusy(true);
@@ -295,31 +388,20 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
     };
 
     const createPlan = (fromCurrent: boolean) => {
-        if (!confirmDiscard()) {
-            return;
-        }
         const name = window.prompt('Name des Plans', fromCurrent ? 'Aktueller Stand' : 'Neuer Plan');
         if (name === null) {
             return;
         }
         runAction(async () => {
+            if (!(await flushPendingSave())) {
+                return;
+            }
             const created = await requestJson<Plan>(plansUrl, 'POST', { name, fromCurrent });
             setPlans((current) => [...current, created].sort((first, second) => first.name.localeCompare(second.name)));
             setPlan(created);
             setIsDirty(false);
+            setSaveState('saved');
             writeStoredValue(SELECTED_PLAN_STORAGE_KEY, String(created.id));
-        });
-    };
-
-    const savePlan = () => {
-        if (!plan) {
-            return;
-        }
-        runAction(async () => {
-            const saved = await requestJson<Plan>(`${plansUrl}/${plan.id}`, 'PUT', { name: plan.name, planets: plan.planets });
-            setPlan(saved);
-            setPlans((current) => current.map((entry) => (entry.id === saved.id ? saved : entry)));
-            setIsDirty(false);
         });
     };
 
@@ -328,11 +410,16 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
             return;
         }
         runAction(async () => {
+            if (autosaveTimer.current !== null) {
+                window.clearTimeout(autosaveTimer.current);
+                autosaveTimer.current = null;
+            }
             await requestJson(`${plansUrl}/${plan.id}`, 'DELETE');
             const remaining = plans.filter((entry) => entry.id !== plan.id);
             setPlans(remaining);
             setPlan(null);
             setIsDirty(false);
+            setSaveState('saved');
             if (remaining[0]) {
                 await loadPlan(remaining[0].id);
             }
@@ -340,9 +427,11 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
     };
 
     const selectPlan = (planId: number) => {
-        if (confirmDiscard()) {
-            loadPlan(planId);
-        }
+        runAction(async () => {
+            if (await flushPendingSave()) {
+                await loadPlan(planId);
+            }
+        });
     };
 
     const addPlanet = (systemName: string, systemPlanet: SystemPlanet) => {
@@ -398,7 +487,7 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
                         maxLength={100}
                         onChange={(event) => {
                             setPlan({ ...plan, name: event.target.value });
-                            setIsDirty(true);
+                            markChanged();
                         }}
                         aria-label="Name des Plans"
                     />
@@ -411,9 +500,7 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
                 </button>
                 {plan && (
                     <>
-                        <button type="button" className="px-4 py-1 rounded bg-eve-primary/20 border border-eve-primary/50 text-eve-primary hover:bg-eve-primary/30 disabled:opacity-50" disabled={busy || !isDirty} onClick={savePlan}>
-                            {isDirty ? 'Speichern' : 'Gespeichert'}
-                        </button>
+                        <SaveStatus state={saveState} onRetry={() => savePlanNow(plan)} />
                         <button type="button" className="px-3 py-1 rounded border border-rose-500/40 text-rose-300 hover:bg-rose-500/10 disabled:opacity-50" disabled={busy} onClick={deletePlan}>
                             Löschen
                         </button>
@@ -502,6 +589,23 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
             )}
         </div>
     );
+}
+
+function SaveStatus({ state, onRetry }: { state: SaveState; onRetry: () => void }) {
+    if (state === 'error') {
+        return (
+            <span className="flex items-center gap-2 text-xs text-rose-300">
+                Speichern fehlgeschlagen
+                <button type="button" className="px-2 py-0.5 rounded border border-rose-500/40 hover:bg-rose-500/10" onClick={onRetry}>Erneut versuchen</button>
+            </span>
+        );
+    }
+    const labels: Record<Exclude<SaveState, 'error'>, string> = {
+        saved: 'Alle Änderungen gespeichert',
+        pending: 'Änderungen werden gespeichert...',
+        saving: 'Speichert...',
+    };
+    return <span className={`text-xs ${state === 'saved' ? 'text-emerald-300' : 'text-eve-muted'}`}>{labels[state]}</span>;
 }
 
 interface PlanetPickerProps {
