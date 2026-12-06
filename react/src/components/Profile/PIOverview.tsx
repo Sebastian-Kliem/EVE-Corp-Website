@@ -2,6 +2,7 @@ import React, {useState, useEffect} from 'react';
 import PIRouteVisualizer from './PIRouteVisualizer';
 import PIStockOverview from './PIStockOverview';
 import PILogisticsOverview from './PILogisticsOverview';
+import PIPlanner from './PIPlanner';
 
 interface CharacterListItem {
     id: number;
@@ -358,6 +359,7 @@ interface PIOverviewProps {
     stockUrl: string;
     stockTargetsUrl: string;
     logisticsUrl: string;
+    plansUrl: string;
     imagePaths: {
         types: string;
         characters: string;
@@ -495,8 +497,8 @@ function UnassignedPocoRow({
     );
 }
 
-type PiView = 'planets' | 'stock' | 'logistics';
-const PI_VIEWS: PiView[] = ['planets', 'stock', 'logistics'];
+type PiView = 'planets' | 'stock' | 'logistics' | 'planner';
+const PI_VIEWS: PiView[] = ['planets', 'stock', 'logistics', 'planner'];
 const VIEW_STORAGE_KEY = 'pi_overview_view';
 
 function readStoredView(): PiView {
@@ -514,6 +516,7 @@ export default function PIOverview({
                                        stockUrl,
                                        stockTargetsUrl,
                                        logisticsUrl,
+                                       plansUrl,
                                        imagePaths,
                                        jwtToken,
                                    }: PIOverviewProps) {
@@ -720,7 +723,7 @@ export default function PIOverview({
 
 
             <div className="flex gap-2 mb-6 border-b border-eve-border">
-                {([['planets', 'Planeten'], ['logistics', 'Logistik'], ['stock', 'Lagerbestand']] as [PiView, string][]).map(([view, label]) => (
+                {([['planets', 'Planeten'], ['logistics', 'Logistik'], ['planner', 'Planung'], ['stock', 'Lagerbestand']] as [PiView, string][]).map(([view, label]) => (
                     <button
                         key={view}
                         type="button"
@@ -740,6 +743,10 @@ export default function PIOverview({
 
             {activeView === 'logistics' && (
                 <PILogisticsOverview logisticsUrl={logisticsUrl} getTypeIconUrl={getTypeIconUrl} />
+            )}
+
+            {activeView === 'planner' && (
+                <PIPlanner plansUrl={plansUrl} stockUrl={stockUrl} getTypeIconUrl={getTypeIconUrl} />
             )}
 
             {/* Loading / Error states */}
