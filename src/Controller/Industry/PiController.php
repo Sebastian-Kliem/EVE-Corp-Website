@@ -5,6 +5,7 @@ namespace App\Controller\Industry;
 use App\Entity\User;
 use App\Entity\EveCharacter;
 use App\Entity\EveCharacterPi;
+use App\Service\Pi\PiLogisticsService;
 use App\Service\PiSimulationService;
 use App\Service\PiStockService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -22,7 +23,8 @@ class PiController extends AbstractController
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly PiSimulationService $piSimulationService,
-        private readonly PiStockService $piStockService
+        private readonly PiStockService $piStockService,
+        private readonly PiLogisticsService $piLogisticsService
     ) {}
 
     #[Route('', name: 'app_dashboard_pi_overview', methods: ['GET'])]
@@ -93,6 +95,17 @@ class PiController extends AbstractController
         }
 
         return new JsonResponse($this->piStockService->getStockOverview($currentUser));
+    }
+
+    #[Route('/logistics', name: 'app_dashboard_pi_logistics', methods: ['GET'])]
+    public function getLogistics(): JsonResponse
+    {
+        $currentUser = $this->getUser();
+        if (!$currentUser instanceof User) {
+            return new JsonResponse(['error' => 'Unauthorized'], Response::HTTP_UNAUTHORIZED);
+        }
+
+        return new JsonResponse($this->piLogisticsService->getLogistics($currentUser));
     }
 
     #[Route('/stock/targets', name: 'app_dashboard_pi_stock_targets', methods: ['POST'])]

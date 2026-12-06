@@ -1,6 +1,7 @@
 import React, {useState, useEffect} from 'react';
 import PIRouteVisualizer from './PIRouteVisualizer';
 import PIStockOverview from './PIStockOverview';
+import PILogisticsOverview from './PILogisticsOverview';
 
 interface CharacterListItem {
     id: number;
@@ -356,6 +357,7 @@ interface PIOverviewProps {
     apiDataUrl: string;
     stockUrl: string;
     stockTargetsUrl: string;
+    logisticsUrl: string;
     imagePaths: {
         types: string;
         characters: string;
@@ -493,12 +495,14 @@ function UnassignedPocoRow({
     );
 }
 
-type PiView = 'planets' | 'stock';
+type PiView = 'planets' | 'stock' | 'logistics';
+const PI_VIEWS: PiView[] = ['planets', 'stock', 'logistics'];
 const VIEW_STORAGE_KEY = 'pi_overview_view';
 
 function readStoredView(): PiView {
     try {
-        return window.localStorage.getItem(VIEW_STORAGE_KEY) === 'stock' ? 'stock' : 'planets';
+        const storedView = window.localStorage.getItem(VIEW_STORAGE_KEY) as PiView | null;
+        return storedView !== null && PI_VIEWS.includes(storedView) ? storedView : 'planets';
     } catch {
         return 'planets';
     }
@@ -509,6 +513,7 @@ export default function PIOverview({
                                        apiDataUrl,
                                        stockUrl,
                                        stockTargetsUrl,
+                                       logisticsUrl,
                                        imagePaths,
                                        jwtToken,
                                    }: PIOverviewProps) {
@@ -715,7 +720,7 @@ export default function PIOverview({
 
 
             <div className="flex gap-2 mb-6 border-b border-eve-border">
-                {([['planets', 'Planeten'], ['stock', 'Lagerbestand']] as [PiView, string][]).map(([view, label]) => (
+                {([['planets', 'Planeten'], ['logistics', 'Logistik'], ['stock', 'Lagerbestand']] as [PiView, string][]).map(([view, label]) => (
                     <button
                         key={view}
                         type="button"
@@ -731,6 +736,10 @@ export default function PIOverview({
 
             {activeView === 'stock' && (
                 <PIStockOverview stockUrl={stockUrl} stockTargetsUrl={stockTargetsUrl} getTypeIconUrl={getTypeIconUrl} />
+            )}
+
+            {activeView === 'logistics' && (
+                <PILogisticsOverview logisticsUrl={logisticsUrl} getTypeIconUrl={getTypeIconUrl} />
             )}
 
             {/* Loading / Error states */}

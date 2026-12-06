@@ -804,13 +804,13 @@ class SdeService
     /**
      * All published planetary commodities with their processing tier (0 = raw resource, 4 = advanced).
      *
-     * @return list<array{typeId: int, name: string, tier: int}>
+     * @return list<array{typeId: int, name: string, tier: int, volume: float}>
      */
     public function getPlanetaryCommodities(): array
     {
         try {
             $rows = $this->connection->fetchAllAssociative(
-                'SELECT t.typeID, t.typeName, t.groupID FROM invTypes t
+                'SELECT t.typeID, t.typeName, t.groupID, t.volume FROM invTypes t
                  WHERE t.published = 1 AND t.groupID IN (:groupIds)
                  ORDER BY t.typeName',
                 ['groupIds' => array_keys(self::PLANETARY_TIER_BY_GROUP)],
@@ -826,6 +826,7 @@ class SdeService
                 'typeId' => (int)$row['typeID'],
                 'name' => (string)$row['typeName'],
                 'tier' => self::PLANETARY_TIER_BY_GROUP[(int)$row['groupID']],
+                'volume' => (float)$row['volume'],
             ];
         }
 
