@@ -19,9 +19,10 @@ echo "[$(date +'%Y-%m-%d %H:%M:%S')] Starting cron scheduler loop..."
     done
 ) &
 
+# Default lane: the performance ledger of large accounts peaks at ~140 MB on top of the sync data
 # Run once on startup
 echo "[$(date +'%Y-%m-%d %H:%M:%S')] Initial run..."
-php bin/console app:cron:run --no-interaction
+php -d memory_limit=512M bin/console app:cron:run --no-interaction
 
 while true; do
     # Calculate seconds until next minute
@@ -29,5 +30,5 @@ while true; do
     sleep "$SLEEP_SEC"
     
     echo "[$(date +'%Y-%m-%d %H:%M:%S')] Executing scheduled tasks..."
-    php bin/console app:cron:run --no-interaction
+    php -d memory_limit=512M bin/console app:cron:run --no-interaction
 done
