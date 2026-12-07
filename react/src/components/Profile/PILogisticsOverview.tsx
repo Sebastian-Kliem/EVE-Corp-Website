@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatThousands } from '../../utils/numberFormat';
 import PIFlowDiagram, { FlowEdge, FlowNode } from './PIFlowDiagram';
+import CollapseAllButtons from './CollapseAllButtons';
+import { useCollapsedSections } from '../../utils/collapsedSections';
 
 interface LaunchpadReference {
     pinId: string;
@@ -243,83 +245,150 @@ interface DestinationListProps {
     intervalHours: number;
     getTypeIconUrl: (typeId: number) => string;
     unassignedLabel?: string;
+    collapseStorageKey?: string;
 }
 
-export function DestinationList({ destinations, materialsByTypeId, intervalHours, getTypeIconUrl, unassignedLabel }: DestinationListProps) {
+function destinationKey(destination: Destination): string {
+    return `${destination.planetId}-${destination.characterId}`;
+}
+
+export function DestinationList({ destinations, materialsByTypeId, intervalHours, getTypeIconUrl, unassignedLabel, collapseStorageKey = 'pi_logistics_destinations_collapsed' }: DestinationListProps) {
+    const collapsed = useCollapsedSections(collapseStorageKey);
+
     if (destinations.length === 0) {
         return <div className="bg-eve-card border border-eve-border rounded-lg p-6 text-center text-eve-muted">Keine Planeten benötigen Lieferungen.</div>;
     }
 
+    const allKeys = destinations.map(destinationKey);
+
+    // One planet per row, its launchpads side by side below the header
     return (
-        <div className="columns-1 xl:columns-2 gap-6">
-            {destinations.map((destination) => (
-                <div key={destination.planetId + '-' + destination.characterId} className="bg-eve-card border border-eve-border rounded-lg overflow-hidden break-inside-avoid mb-6">
-                    <div className="p-4 bg-black/30 border-b border-white/5">
-                        <h3 className="text-lg font-bold text-white m-0">
-                            {destination.planetName} <span className="text-sm font-normal text-eve-muted capitalize">{destination.planetType}</span>
-                        </h3>
-                        <div className="text-xs text-eve-muted mt-1">{destination.characterName}</div>
-                        {destination.products.length > 0 && (
-                            <div className="flex flex-wrap gap-1 mt-2">
+        <div className="flex flex-col gap-4">
+            <div className="flex justify-end">
+                <CollapseAllButtons onCollapseAll={() => collapsed.setAll(allKeys, true)} onExpandAll={() => collapsed.setAll(allKeys, false)} />
+            </div>
+            {destinations.map((destination) => {
+                const key = destinationKey(destination);
+                const isCollapsed = collapsed.isCollapsed(key);
+                const launchpadGroups = groupByLaunchpad(destination.deliveries, unassignedLabel);
+                return (
+                    <div key={key} className="bg-eve-card border border-eve-border rounded-lg overflow-hidden">
+                        <button
+                            type="button"
+                            className={`w-full flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 bg-black/30 text-left ${isCollapsed ? '' : 'border-b border-white/5'}`}
+                            onClick={() => collapsed.toggle(key)}
+                            aria-expanded={!isCollapsed}
+                        >
+                            <span className="min-w-[12rem]">
+                                <span className="block text-lg font-bold text-white">
+                                    {destination.planetName} <span className="text-sm font-normal text-eve-muted capitalize">{destination.planetType}</span>
+                                </span>
+                                <span className="block text-xs text-eve-muted">{destination.characterName}</span>
+                            </span>
+                            <span className="flex flex-wrap gap-1 flex-grow">
                                 {destination.products.map((product) => (
                                     <span key={product.typeId} className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
                                         P{product.tier} {product.name}
                                     </span>
                                 ))}
+                            </span>
+                            <span className="flex items-center gap-4 text-xs text-eve-muted">
+                                <span>{launchpadGroups.length} Launchpads · {destination.deliveries.length} Materialien</span>
+                                <span>{isCollapsed ? '▶' : '▼'}</span>
+                            </span>
+                        </button>
+                        {!isCollapsed && (
+                            <div className="p-3 grid grid-cols-1 xl:grid-cols-2 gap-3">
+                                {launchpadGroups.map((group) => (
+                                    <LaunchpadTile
+                                        key={group.key}
+                                        title={launchpadTitle(group.labels, group.key)}
+                                        isSingleLaunchpad={group.labels.length === 1}
+                                        deliveries={group.deliveries}
+                                        materialsByTypeId={materialsByTypeId}
+                                        intervalHours={intervalHours}
+                                        getTypeIconUrl={getTypeIconUrl}
+                                    />
+                                ))}
                             </div>
                         )}
                     </div>
-                    {groupByLaunchpad(destination.deliveries, unassignedLabel).map((group) => {
-                        let groupVolume = 0;
-                        for (const delivery of group.deliveries) {
-                            groupVolume += Math.round(delivery.perHour * intervalHours) * delivery.volume;
-                        }
-                        const exceedsCapacity = group.labels.length === 1 && groupVolume > LAUNCHPAD_CAPACITY;
+                );
+            })}
+        </div>
+    );
+}
+
+// "Launchpad A + Launchpad B" becomes "Launchpads A + B"
+function launchpadTitle(labels: string[], fallback: string): string {
+    if (labels.length < 2 || !labels.every((label) => label.startsWith('Launchpad '))) {
+        return fallback;
+    }
+    return 'Launchpads ' + labels.map((label) => label.substring('Launchpad '.length)).join(' + ');
+}
+
+interface LaunchpadTileProps {
+    title: string;
+    isSingleLaunchpad: boolean;
+    deliveries: Delivery[];
+    materialsByTypeId: Record<number, Material>;
+    intervalHours: number;
+    getTypeIconUrl: (typeId: number) => string;
+}
+
+function LaunchpadTile({ title, isSingleLaunchpad, deliveries, materialsByTypeId, intervalHours, getTypeIconUrl }: LaunchpadTileProps) {
+    let volume = 0;
+    for (const delivery of deliveries) {
+        volume += Math.round(delivery.perHour * intervalHours) * delivery.volume;
+    }
+    const exceedsCapacity = isSingleLaunchpad && volume > LAUNCHPAD_CAPACITY;
+
+    return (
+        <div className="rounded-md border border-white/10 bg-black/20 overflow-hidden min-w-0">
+            <div className="flex justify-between items-center gap-3 px-3 py-2 border-b border-white/5">
+                <span className="font-mono text-sm text-eve-primary min-w-0">{title}</span>
+                <span className={`text-xs font-mono whitespace-nowrap ${exceedsCapacity ? 'text-rose-300' : 'text-eve-muted'}`} title="Volumen der Lieferung für das gewählte Intervall">
+                    {formatThousands(Math.round(volume))} m³{exceedsCapacity && ' (über 10.000)'}
+                </span>
+            </div>
+            <table className="w-full text-sm table-fixed">
+                <colgroup>
+                    <col />
+                    <col className="w-[3.75rem]" />
+                    <col className="w-[4.75rem]" />
+                    <col className="w-[5.75rem]" />
+                </colgroup>
+                <thead>
+                    <tr className="text-[10px] text-eve-muted uppercase tracking-wider">
+                        <th className="text-left font-normal px-3 py-1">Material</th>
+                        <th className="text-right font-normal px-1 py-1">pro Tag</th>
+                        <th className="text-right font-normal px-1 py-1">Lieferung</th>
+                        <th className="text-right font-normal px-3 py-1">Lager</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {deliveries.map((delivery) => {
+                        const deliveryAmount = Math.round(delivery.perHour * intervalHours);
+                        const material = materialsByTypeId[delivery.typeId];
                         return (
-                            <div key={group.key} className="border-b border-white/5 last:border-b-0">
-                                <div className="flex justify-between items-center gap-3 px-4 pt-3 pb-1">
-                                    <span className="font-mono text-sm text-eve-primary">{group.key}</span>
-                                    <span className={`text-xs font-mono ${exceedsCapacity ? 'text-rose-300' : 'text-eve-muted'}`} title="Volumen der Lieferung für das gewählte Intervall">
-                                        {formatThousands(Math.round(groupVolume))} m³{exceedsCapacity && ' (über 10.000 m³)'}
+                            <tr key={delivery.typeId} className="border-t border-white/5" title={material ? sourceTooltip(material) : ''}>
+                                <td className="px-3 py-1.5">
+                                    <span className="flex items-center gap-2 min-w-0">
+                                        <img src={getTypeIconUrl(delivery.typeId)} alt="" className="w-5 h-5 rounded shrink-0" loading="lazy" />
+                                        <span className="text-slate-200 truncate" title={delivery.name}>{delivery.name}</span>
+                                        <span className="text-[10px] text-eve-muted shrink-0">P{delivery.tier}</span>
                                     </span>
-                                </div>
-                                <table className="w-full text-sm">
-                                    <thead>
-                                        <tr className="text-[11px] text-eve-muted uppercase tracking-wider">
-                                            <th className="text-left font-normal px-4 py-1">Material</th>
-                                            <th className="text-right font-normal px-2 py-1">pro Tag</th>
-                                            <th className="text-right font-normal px-2 py-1">Lieferung</th>
-                                            <th className="text-right font-normal px-4 py-1">Lager</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {group.deliveries.map((delivery) => {
-                                            const deliveryAmount = Math.round(delivery.perHour * intervalHours);
-                                            const material = materialsByTypeId[delivery.typeId];
-                                            return (
-                                                <tr key={delivery.typeId} className="border-t border-white/5" title={material ? sourceTooltip(material) : ''}>
-                                                    <td className="px-4 py-1.5">
-                                                        <span className="flex items-center gap-2">
-                                                            <img src={getTypeIconUrl(delivery.typeId)} alt="" className="w-6 h-6 rounded shrink-0" loading="lazy" />
-                                                            <span className="text-slate-200">{delivery.name}</span>
-                                                            <span className="text-[10px] text-eve-muted">P{delivery.tier}</span>
-                                                        </span>
-                                                    </td>
-                                                    <td className="px-2 py-1.5 text-right font-mono text-slate-300">{formatRate(delivery.perHour, 24)}</td>
-                                                    <td className="px-2 py-1.5 text-right font-mono text-white">{formatThousands(deliveryAmount)}</td>
-                                                    <td className={`px-4 py-1.5 text-right font-mono ${delivery.stock >= deliveryAmount ? 'text-emerald-300' : 'text-rose-300'}`}>
-                                                        {formatThousands(delivery.stock)}
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
+                                </td>
+                                <td className="px-1 py-1.5 text-right font-mono text-slate-300">{formatRate(delivery.perHour, 24)}</td>
+                                <td className="px-1 py-1.5 text-right font-mono text-white">{formatThousands(deliveryAmount)}</td>
+                                <td className={`px-3 py-1.5 text-right font-mono ${delivery.stock >= deliveryAmount ? 'text-emerald-300' : 'text-rose-300'}`}>
+                                    {formatThousands(delivery.stock)}
+                                </td>
+                            </tr>
                         );
                     })}
-                </div>
-            ))}
+                </tbody>
+            </table>
         </div>
     );
 }
@@ -339,6 +408,7 @@ interface MaterialBalanceProps {
     materials: Material[];
     flowNodes: FlowNode[];
     getTypeIconUrl: (typeId: number) => string;
+    collapseStorageKey?: string;
 }
 
 const TIER_LABELS: Record<number, string> = {
@@ -349,7 +419,8 @@ const TIER_LABELS: Record<number, string> = {
 };
 
 // One tile per processing tier, all tiles share the same column widths
-export function MaterialBalance({ materials, flowNodes, getTypeIconUrl }: MaterialBalanceProps) {
+export function MaterialBalance({ materials, flowNodes, getTypeIconUrl, collapseStorageKey = 'pi_logistics_materials_collapsed' }: MaterialBalanceProps) {
+    const collapsed = useCollapsedSections(collapseStorageKey);
     const flowNodesByTypeId: Record<number, FlowNode> = {};
     for (const node of flowNodes) {
         flowNodesByTypeId[node.typeId] = node;
@@ -365,12 +436,19 @@ export function MaterialBalance({ materials, flowNodes, getTypeIconUrl }: Materi
         return <div className="bg-eve-card border border-eve-border rounded-lg p-6 text-center text-eve-muted">Keine Materialien zwischen Planeten.</div>;
     }
 
+    const tierKeys = tiers.map(String);
+
     return (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-4">
+            <div className="flex justify-end">
+                <CollapseAllButtons onCollapseAll={() => collapsed.setAll(tierKeys, true)} onExpandAll={() => collapsed.setAll(tierKeys, false)} />
+            </div>
             {tiers.map((tier) => (
                 <MaterialTierTile
                     key={tier}
                     tier={tier}
+                    isCollapsed={collapsed.isCollapsed(String(tier))}
+                    onToggle={() => collapsed.toggle(String(tier))}
                     materials={materialsByTier[tier]}
                     flowNodesByTypeId={flowNodesByTypeId}
                     getTypeIconUrl={getTypeIconUrl}
@@ -382,12 +460,14 @@ export function MaterialBalance({ materials, flowNodes, getTypeIconUrl }: Materi
 
 interface MaterialTierTileProps {
     tier: number;
+    isCollapsed: boolean;
+    onToggle: () => void;
     materials: Material[];
     flowNodesByTypeId: Record<number, FlowNode>;
     getTypeIconUrl: (typeId: number) => string;
 }
 
-function MaterialTierTile({ tier, materials, flowNodesByTypeId, getTypeIconUrl }: MaterialTierTileProps) {
+function MaterialTierTile({ tier, isCollapsed, onToggle, materials, flowNodesByTypeId, getTypeIconUrl }: MaterialTierTileProps) {
     let shortCount = 0;
     let surplusCount = 0;
     for (const material of materials) {
@@ -400,17 +480,23 @@ function MaterialTierTile({ tier, materials, flowNodesByTypeId, getTypeIconUrl }
 
     return (
         <div className="bg-eve-card border border-eve-border rounded-lg overflow-hidden">
-            <div className="flex flex-wrap justify-between items-center gap-3 px-4 py-3 bg-black/30 border-b border-white/5">
-                <h3 className="text-lg font-bold text-white m-0">
+            <button
+                type="button"
+                className={`w-full flex flex-wrap justify-between items-center gap-3 px-4 py-3 bg-black/30 text-left ${isCollapsed ? '' : 'border-b border-white/5'}`}
+                onClick={onToggle}
+                aria-expanded={!isCollapsed}
+            >
+                <span className="text-lg font-bold text-white">
                     P{tier} <span className="text-sm font-normal text-eve-muted">{TIER_LABELS[tier] ?? ''}</span>
-                </h3>
-                <div className="flex gap-2 text-xs">
+                </span>
+                <span className="flex items-center gap-2 text-xs">
                     <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-eve-muted">{materials.length} Materialien</span>
                     {shortCount > 0 && <span className="px-2 py-0.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-300">{shortCount} mit Defizit</span>}
                     {surplusCount > 0 && <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">{surplusCount} mit Überschuss</span>}
-                </div>
-            </div>
-            <div className="overflow-x-auto">
+                    <span className="ml-2 text-eve-muted">{isCollapsed ? '▶' : '▼'}</span>
+                </span>
+            </button>
+            {!isCollapsed && <div className="overflow-x-auto">
                 <table className="w-full text-sm min-w-[900px] table-fixed">
                     <colgroup>
                         <col className="w-[13rem]" />
@@ -466,7 +552,7 @@ function MaterialTierTile({ tier, materials, flowNodesByTypeId, getTypeIconUrl }
                         })}
                     </tbody>
                 </table>
-            </div>
+            </div>}
         </div>
     );
 }

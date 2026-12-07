@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatThousands } from '../../utils/numberFormat';
+import { useCollapsedSections } from '../../utils/collapsedSections';
+import CollapseAllButtons from './CollapseAllButtons';
 
 interface StockLocation {
     location: string;
@@ -123,6 +125,8 @@ export default function PIStockOverview({ stockUrl, stockTargetsUrl, getTypeIcon
     const [hideEmpty, setHideEmpty] = useState(() => readStoredValue(HIDE_EMPTY_STORAGE_KEY, '1') === '1');
     const [sortMode, setSortMode] = useState<SortMode>(() => (readStoredValue(SORT_STORAGE_KEY, 'quantity') === 'name' ? 'name' : 'quantity'));
     const [popover, setPopover] = useState<{ item: StockItem; top: number; left: number } | null>(null);
+    const collapsedTiers = useCollapsedSections('pi_stock_collapsed');
+    const tierKeys = tiers.map((tier) => String(tier.tier));
 
     useEffect(() => {
         setLoading(true);
@@ -251,6 +255,7 @@ export default function PIStockOverview({ stockUrl, stockTargetsUrl, getTypeIcon
                     >
                         Sollbestände {showTargetEditor ? 'ausblenden' : 'bearbeiten'}
                     </button>
+                    <CollapseAllButtons onCollapseAll={() => collapsedTiers.setAll(tierKeys, true)} onExpandAll={() => collapsedTiers.setAll(tierKeys, false)} />
                 </div>
             </div>
 
@@ -298,11 +303,13 @@ export default function PIStockOverview({ stockUrl, stockTargetsUrl, getTypeIcon
                 </div>
             )}
 
-            <div className="columns-1 lg:columns-2 2xl:columns-3 gap-6">
+            <div className="flex flex-col gap-4">
                 {visibleTiers.map((tier) => (
                     <TierCard
                         key={tier.tier}
                         tier={tier}
+                        isCollapsed={collapsedTiers.isCollapsed(String(tier.tier))}
+                        onToggle={() => collapsedTiers.toggle(String(tier.tier))}
                         target={targets[tier.tier]}
                         getTypeIconUrl={getTypeIconUrl}
                         onItemEnter={showPopover}
@@ -318,13 +325,15 @@ export default function PIStockOverview({ stockUrl, stockTargetsUrl, getTypeIcon
 
 interface TierCardProps {
     tier: StockTier;
+    isCollapsed: boolean;
+    onToggle: () => void;
     target: TierTarget;
     getTypeIconUrl: (typeId: number) => string;
     onItemEnter: (event: React.MouseEvent<HTMLDivElement>, item: StockItem) => void;
     onItemLeave: () => void;
 }
 
-function TierCard({ tier, target, getTypeIconUrl, onItemEnter, onItemLeave }: TierCardProps) {
+function TierCard({ tier, isCollapsed, onToggle, target, getTypeIconUrl, onItemEnter, onItemLeave }: TierCardProps) {
     let lowCount = 0;
     let highCount = 0;
     let tierMaximum = 0;
@@ -339,8 +348,13 @@ function TierCard({ tier, target, getTypeIconUrl, onItemEnter, onItemLeave }: Ti
     }
 
     return (
-        <div className="bg-eve-card border border-eve-border rounded-lg overflow-hidden break-inside-avoid mb-6">
-            <div className="flex justify-between items-center gap-3 p-4 bg-black/30 border-b border-white/5">
+        <div className="bg-eve-card border border-eve-border rounded-lg overflow-hidden">
+            <button
+                type="button"
+                className={`w-full flex justify-between items-center gap-3 p-4 bg-black/30 text-left ${isCollapsed ? '' : 'border-b border-white/5'}`}
+                onClick={onToggle}
+                aria-expanded={!isCollapsed}
+            >
                 <div>
                     <h3 className="text-lg font-bold text-white m-0">
                         P{tier.tier} <span className="text-sm font-normal text-eve-muted">{TIER_LABELS[tier.tier]}</span>
@@ -351,26 +365,29 @@ function TierCard({ tier, target, getTypeIconUrl, onItemEnter, onItemLeave }: Ti
                             : 'Kein Sollbestand definiert'}
                     </div>
                 </div>
-                <div className="text-right">
-                    <div className="font-mono text-white">{formatThousands(tier.total)}</div>
-                    <div className="text-xs">
-                        {lowCount > 0 && <span className="text-rose-300 mr-2">{lowCount} unter Soll</span>}
-                        {highCount > 0 && <span className="text-sky-300">{highCount} Überschuss</span>}
+                <div className="flex items-center gap-4">
+                    <div className="text-right">
+                        <div className="font-mono text-white">{formatThousands(tier.total)}</div>
+                        <div className="text-xs">
+                            {lowCount > 0 && <span className="text-rose-300 mr-2">{lowCount} unter Soll</span>}
+                            {highCount > 0 && <span className="text-sky-300">{highCount} Überschuss</span>}
+                        </div>
                     </div>
+                    <span className="text-eve-muted">{isCollapsed ? '▶' : '▼'}</span>
                 </div>
-            </div>
+            </button>
 
-            {tier.items.length === 0 ? (
+            {isCollapsed ? null : tier.items.length === 0 ? (
                 <div className="p-4 text-sm text-eve-muted">Keine Materialien auf Lager.</div>
             ) : (
-                <div className="divide-y divide-white/5">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-6 px-2 py-2">
                     {tier.items.map((item) => {
                         const status = getStockStatus(item.total, target);
                         const styles = STATUS_STYLES[status];
                         return (
                             <div
                                 key={item.typeId}
-                                className="flex items-center gap-3 px-4 py-2 hover:bg-white/5 cursor-help"
+                                className="flex items-center gap-3 px-3 py-2.5 rounded hover:bg-white/5 cursor-help"
                                 onMouseEnter={(event) => onItemEnter(event, item)}
                                 onMouseLeave={onItemLeave}
                             >

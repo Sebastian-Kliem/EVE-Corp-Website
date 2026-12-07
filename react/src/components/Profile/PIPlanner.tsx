@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { formatThousands } from '../../utils/numberFormat';
 import PIFlowDiagram, { FlowEdge, FlowNode } from './PIFlowDiagram';
 import { Destination, DestinationList, Material, MaterialBalance } from './PILogisticsOverview';
+import CollapseAllButtons from './CollapseAllButtons';
+import { useCollapsedSections } from '../../utils/collapsedSections';
 
 interface Commodity {
     typeId: number;
@@ -246,7 +248,7 @@ export default function PIPlanner({ charactersList, plansUrl, stockUrl, getTypeI
     const [resultView, setResultView] = useState<ResultView>('flow');
     const [intervalDays, setIntervalDays] = useState(7);
     const [targetCharacter, setTargetCharacter] = useState(() => readStoredValue(TARGET_CHARACTER_STORAGE_KEY) ?? '');
-    const [collapsedAccounts, setCollapsedAccounts] = useState<Record<string, boolean>>({});
+    const collapsedSections = useCollapsedSections('pi_planner_collapsed');
     const evaluateTimer = useRef<number | null>(null);
     const autosaveTimer = useRef<number | null>(null);
     // Bumped on every edit, a save only marks the plan clean if nothing changed meanwhile
@@ -601,8 +603,23 @@ export default function PIPlanner({ charactersList, plansUrl, stockUrl, getTypeI
                         <div className="bg-eve-card border border-eve-border rounded-lg p-6 text-center text-eve-muted">Noch keine Planeten im Plan. Wähle oben ein System und füge Planeten hinzu.</div>
                     ) : (
                         <div className="flex flex-col gap-4">
+                            <div className="flex justify-end">
+                                <CollapseAllButtons
+                                    onCollapseAll={() => collapsedSections.setAll(accountGroups.map((account) => 'account:' + account.key), true)}
+                                    onExpandAll={() => {
+                                        const keys: string[] = [];
+                                        for (const account of accountGroups) {
+                                            keys.push('account:' + account.key);
+                                            for (const character of account.characters) {
+                                                keys.push('character:' + character.name);
+                                            }
+                                        }
+                                        collapsedSections.setAll(keys, false);
+                                    }}
+                                />
+                            </div>
                             {accountGroups.map((account) => {
-                                const isCollapsed = collapsedAccounts[account.key] === true;
+                                const isCollapsed = collapsedSections.isCollapsed('account:' + account.key);
                                 let accountPlanets = 0;
                                 for (const character of account.characters) {
                                     accountPlanets += character.planets.length;
@@ -611,8 +628,9 @@ export default function PIPlanner({ charactersList, plansUrl, stockUrl, getTypeI
                                     <div key={account.key} className="bg-eve-card border border-eve-border rounded-lg overflow-hidden">
                                         <button
                                             type="button"
-                                            className="w-full flex justify-between items-center gap-3 px-4 py-3 bg-black/30 border-b border-white/5 text-left"
-                                            onClick={() => setCollapsedAccounts((current) => ({ ...current, [account.key]: !isCollapsed }))}
+                                            className={`w-full flex justify-between items-center gap-3 px-4 py-3 bg-black/30 text-left ${isCollapsed ? '' : 'border-b border-white/5'}`}
+                                            onClick={() => collapsedSections.toggle('account:' + account.key)}
+                                            aria-expanded={!isCollapsed}
                                         >
                                             <span className="flex items-center gap-2.5 flex-wrap">
                                                 <span className="text-xs text-eve-primary font-bold uppercase tracking-wider font-mono">{account.isPlanned ? 'Geplant:' : 'Account:'}</span>
@@ -626,13 +644,21 @@ export default function PIPlanner({ charactersList, plansUrl, stockUrl, getTypeI
                                             </span>
                                             <span className="text-eve-muted">{isCollapsed ? '▶' : '▼'}</span>
                                         </button>
-                                        {!isCollapsed && account.characters.map((character) => (
+                                        {!isCollapsed && account.characters.map((character) => {
+                                            const isCharacterCollapsed = collapsedSections.isCollapsed('character:' + character.name);
+                                            return (
                                             <div key={character.name} className="border-b border-white/5 last:border-b-0">
-                                                <div className="px-4 pt-3 pb-1 flex items-baseline gap-2">
+                                                <button
+                                                    type="button"
+                                                    className="w-full px-4 py-2.5 flex items-baseline gap-2 text-left hover:bg-white/[0.02]"
+                                                    onClick={() => collapsedSections.toggle('character:' + character.name)}
+                                                    aria-expanded={!isCharacterCollapsed}
+                                                >
+                                                    <span className="text-eve-muted text-xs w-3">{isCharacterCollapsed ? '▶' : '▼'}</span>
                                                     <span className="font-bold text-slate-100">{character.name}</span>
                                                     <span className="text-xs text-eve-muted">{character.planets.length} Planeten</span>
-                                                </div>
-                                                {character.planets.map((planet) => (
+                                                </button>
+                                                {!isCharacterCollapsed && character.planets.map((planet) => (
                                                     <PlanetRow
                                                         key={planet.id}
                                                         planet={planet}
@@ -647,7 +673,8 @@ export default function PIPlanner({ charactersList, plansUrl, stockUrl, getTypeI
                                                     />
                                                 ))}
                                             </div>
-                                        ))}
+                                            );
+                                        })}
                                     </div>
                                 );
                             })}
@@ -685,9 +712,10 @@ export default function PIPlanner({ charactersList, plansUrl, stockUrl, getTypeI
                                 )}
                             </div>
                             {resultView === 'flow' && <PIFlowDiagram nodes={evaluationWithStock.flow.nodes} edges={evaluationWithStock.flow.edges} getTypeIconUrl={getTypeIconUrl} />}
-                            {resultView === 'materials' && <MaterialBalance materials={evaluationWithStock.materials} flowNodes={evaluationWithStock.flow.nodes} getTypeIconUrl={getTypeIconUrl} />}
+                            {resultView === 'materials' && <MaterialBalance materials={evaluationWithStock.materials} flowNodes={evaluationWithStock.flow.nodes} getTypeIconUrl={getTypeIconUrl} collapseStorageKey="pi_planner_materials_collapsed" />}
                             {resultView === 'deliveries' && (
                                 <DestinationList
+                                    collapseStorageKey="pi_planner_destinations_collapsed"
                                     destinations={evaluationWithStock.destinations}
                                     materialsByTypeId={materialsByTypeId}
                                     intervalHours={intervalDays * 24}
