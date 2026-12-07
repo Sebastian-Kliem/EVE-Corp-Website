@@ -746,7 +746,7 @@ export default function PIOverview({
             )}
 
             {activeView === 'planner' && (
-                <PIPlanner plansUrl={plansUrl} stockUrl={stockUrl} getTypeIconUrl={getTypeIconUrl} />
+                <PIPlanner charactersList={charactersList} plansUrl={plansUrl} stockUrl={stockUrl} getTypeIconUrl={getTypeIconUrl} />
             )}
 
             {/* Loading / Error states */}

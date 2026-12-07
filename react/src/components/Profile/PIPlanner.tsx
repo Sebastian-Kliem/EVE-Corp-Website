@@ -79,7 +79,27 @@ interface SystemPlanet {
     type: string;
 }
 
+interface PlannerCharacter {
+    name: string;
+    accountGroup: string;
+    accountName: string;
+}
+
+interface CharacterGroup {
+    name: string;
+    planets: PlanPlanet[];
+}
+
+interface AccountGroup {
+    key: string;
+    accountGroup: string;
+    accountName: string;
+    isPlanned: boolean;
+    characters: CharacterGroup[];
+}
+
 interface PIPlannerProps {
+    charactersList: PlannerCharacter[];
     plansUrl: string;
     stockUrl: string;
     getTypeIconUrl: (typeId: number) => string;
@@ -92,6 +112,9 @@ const SECONDS_PER_HOUR = 3600;
 const EVALUATE_DELAY_MS = 400;
 const AUTOSAVE_DELAY_MS = 1500;
 const SELECTED_PLAN_STORAGE_KEY = 'pi_planner_plan_id';
+const TARGET_CHARACTER_STORAGE_KEY = 'pi_planner_target_character';
+const PLANNED_ACCOUNT_LABEL = 'Geplante Charaktere';
+const NO_CHARACTER_LABEL = 'Ohne Charakter';
 const PLANET_TYPE_LABELS: Record<string, string> = {
     barren: 'Barren',
     gas: 'Gas',
@@ -164,7 +187,53 @@ function computeNetRates(planet: PlanPlanet, schematicsByOutput: Record<number, 
     return netRates;
 }
 
-export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlannerProps) {
+/**
+ * Groups plan entries like the planet overview: account, then character, then planet.
+ * Characters that are not linked yet end up in one group at the end.
+ */
+function groupByAccount(planets: PlanPlanet[], charactersList: PlannerCharacter[]): AccountGroup[] {
+    const accountByCharacter: Record<string, PlannerCharacter> = {};
+    for (const character of charactersList) {
+        accountByCharacter[character.name.toLowerCase()] = character;
+    }
+
+    const groups: Record<string, AccountGroup> = {};
+    for (const planet of planets) {
+        const characterName = planet.characterName.trim() || NO_CHARACTER_LABEL;
+        const account = accountByCharacter[characterName.toLowerCase()];
+        const key = account ? `${account.accountGroup}:::${account.accountName}` : PLANNED_ACCOUNT_LABEL;
+        if (!groups[key]) {
+            groups[key] = {
+                key,
+                accountGroup: account?.accountGroup ?? '',
+                accountName: account?.accountName ?? PLANNED_ACCOUNT_LABEL,
+                isPlanned: !account,
+                characters: [],
+            };
+        }
+        let characterGroup = groups[key].characters.find((entry) => entry.name.toLowerCase() === characterName.toLowerCase());
+        if (!characterGroup) {
+            characterGroup = { name: account?.name ?? characterName, planets: [] };
+            groups[key].characters.push(characterGroup);
+        }
+        characterGroup.planets.push(planet);
+    }
+
+    const sortedGroups = Object.values(groups).sort((first, second) =>
+        Number(first.isPlanned) - Number(second.isPlanned)
+        || first.accountGroup.localeCompare(second.accountGroup)
+        || first.accountName.localeCompare(second.accountName));
+    for (const group of sortedGroups) {
+        group.characters.sort((first, second) => first.name.localeCompare(second.name));
+        for (const character of group.characters) {
+            character.planets.sort((first, second) => first.planetName.localeCompare(second.planetName, undefined, { numeric: true }));
+        }
+    }
+
+    return sortedGroups;
+}
+
+export default function PIPlanner({ charactersList, plansUrl, stockUrl, getTypeIconUrl }: PIPlannerProps) {
     const [catalog, setCatalog] = useState<Catalog | null>(null);
     const [plans, setPlans] = useState<PlanSummary[]>([]);
     const [plan, setPlan] = useState<Plan | null>(null);
@@ -176,6 +245,8 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
     const [busy, setBusy] = useState(false);
     const [resultView, setResultView] = useState<ResultView>('flow');
     const [intervalDays, setIntervalDays] = useState(7);
+    const [targetCharacter, setTargetCharacter] = useState(() => readStoredValue(TARGET_CHARACTER_STORAGE_KEY) ?? '');
+    const [collapsedAccounts, setCollapsedAccounts] = useState<Record<string, boolean>>({});
     const evaluateTimer = useRef<number | null>(null);
     const autosaveTimer = useRef<number | null>(null);
     // Bumped on every edit, a save only marks the plan clean if nothing changed meanwhile
@@ -435,7 +506,6 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
     };
 
     const addPlanet = (systemName: string, systemPlanet: SystemPlanet) => {
-        const lastCharacter = plan?.planets[plan.planets.length - 1]?.characterName ?? '';
         updatePlanets((planets) => [
             ...planets,
             {
@@ -444,7 +514,7 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
                 planetName: systemPlanet.name,
                 planetType: systemPlanet.type,
                 solarSystemName: systemName,
-                characterName: lastCharacter,
+                characterName: targetCharacter.trim(),
                 lines: [],
             },
         ]);
@@ -463,7 +533,13 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
         );
     }
 
-    const sortedPlanets = plan ? [...plan.planets].sort((first, second) => first.planetName.localeCompare(second.planetName, undefined, { numeric: true }) || first.characterName.localeCompare(second.characterName)) : [];
+    const accountGroups = plan ? groupByAccount(plan.planets, charactersList) : [];
+    const planetCount = plan?.planets.length ?? 0;
+
+    const changeTargetCharacter = (name: string) => {
+        setTargetCharacter(name);
+        writeStoredValue(TARGET_CHARACTER_STORAGE_KEY, name);
+    };
 
     return (
         <div className="flex flex-col gap-6">
@@ -515,34 +591,70 @@ export default function PIPlanner({ plansUrl, stockUrl, getTypeIconUrl }: PIPlan
                 </div>
             ) : (
                 <>
-                    <PlanetPicker plansUrl={plansUrl} onAdd={addPlanet} />
+                    <PlanetPicker plansUrl={plansUrl} targetCharacter={targetCharacter} onTargetCharacterChange={changeTargetCharacter} onAdd={addPlanet} />
 
                     <datalist id="pi-planner-characters">
                         {catalog.characterNames.map((name) => <option key={name} value={name} />)}
                     </datalist>
 
-                    {sortedPlanets.length === 0 ? (
+                    {planetCount === 0 ? (
                         <div className="bg-eve-card border border-eve-border rounded-lg p-6 text-center text-eve-muted">Noch keine Planeten im Plan. Wähle oben ein System und füge Planeten hinzu.</div>
                     ) : (
-                        <div className="columns-1 lg:columns-2 2xl:columns-3 gap-6">
-                            {sortedPlanets.map((planet) => (
-                                <PlanetCard
-                                    key={planet.id}
-                                    planet={planet}
-                                    catalog={catalog}
-                                    schematicsByOutput={schematicsByOutput}
-                                    commoditiesByTypeId={commoditiesByTypeId}
-                                    check={evaluation?.planets[planet.id]}
-                                    getTypeIconUrl={getTypeIconUrl}
-                                    onChange={(changes) => updatePlanet(planet.id, changes)}
-                                    onRemove={() => updatePlanets((planets) => planets.filter((entry) => entry.id !== planet.id))}
-                                    onDuplicate={() => updatePlanets((planets) => [...planets, { ...planet, id: createEntryId(), characterName: '' }])}
-                                />
-                            ))}
+                        <div className="flex flex-col gap-4">
+                            {accountGroups.map((account) => {
+                                const isCollapsed = collapsedAccounts[account.key] === true;
+                                let accountPlanets = 0;
+                                for (const character of account.characters) {
+                                    accountPlanets += character.planets.length;
+                                }
+                                return (
+                                    <div key={account.key} className="bg-eve-card border border-eve-border rounded-lg overflow-hidden">
+                                        <button
+                                            type="button"
+                                            className="w-full flex justify-between items-center gap-3 px-4 py-3 bg-black/30 border-b border-white/5 text-left"
+                                            onClick={() => setCollapsedAccounts((current) => ({ ...current, [account.key]: !isCollapsed }))}
+                                        >
+                                            <span className="flex items-center gap-2.5 flex-wrap">
+                                                <span className="text-xs text-eve-primary font-bold uppercase tracking-wider font-mono">{account.isPlanned ? 'Geplant:' : 'Account:'}</span>
+                                                <span className="text-lg font-bold text-white">{account.accountName}</span>
+                                                {account.accountGroup && account.accountGroup !== 'Ungruppiert' && (
+                                                    <span className="px-2 py-0.5 text-xs font-semibold rounded bg-white/5 border border-white/10 text-eve-muted">{account.accountGroup}</span>
+                                                )}
+                                                <span className="px-2 py-0.5 text-xs font-semibold rounded bg-eve-primary/10 text-eve-primary border border-eve-primary/20">
+                                                    {account.characters.length} Charakter(e) · {accountPlanets} Planeten
+                                                </span>
+                                            </span>
+                                            <span className="text-eve-muted">{isCollapsed ? '▶' : '▼'}</span>
+                                        </button>
+                                        {!isCollapsed && account.characters.map((character) => (
+                                            <div key={character.name} className="border-b border-white/5 last:border-b-0">
+                                                <div className="px-4 pt-3 pb-1 flex items-baseline gap-2">
+                                                    <span className="font-bold text-slate-100">{character.name}</span>
+                                                    <span className="text-xs text-eve-muted">{character.planets.length} Planeten</span>
+                                                </div>
+                                                {character.planets.map((planet) => (
+                                                    <PlanetRow
+                                                        key={planet.id}
+                                                        planet={planet}
+                                                        catalog={catalog}
+                                                        schematicsByOutput={schematicsByOutput}
+                                                        commoditiesByTypeId={commoditiesByTypeId}
+                                                        check={evaluation?.planets[planet.id]}
+                                                        getTypeIconUrl={getTypeIconUrl}
+                                                        onChange={(changes) => updatePlanet(planet.id, changes)}
+                                                        onRemove={() => updatePlanets((planets) => planets.filter((entry) => entry.id !== planet.id))}
+                                                        onDuplicate={() => updatePlanets((planets) => [...planets, { ...planet, id: createEntryId(), characterName: '' }])}
+                                                    />
+                                                ))}
+                                            </div>
+                                        ))}
+                                    </div>
+                                );
+                            })}
                         </div>
                     )}
 
-                    {evaluationWithStock && sortedPlanets.length > 0 && (
+                    {evaluationWithStock && planetCount > 0 && (
                         <div className="flex flex-col gap-4">
                             <div className="flex flex-wrap items-center gap-4">
                                 <h3 className="text-lg font-bold text-white m-0">Auswertung des Plans</h3>
@@ -610,10 +722,12 @@ function SaveStatus({ state, onRetry }: { state: SaveState; onRetry: () => void 
 
 interface PlanetPickerProps {
     plansUrl: string;
+    targetCharacter: string;
+    onTargetCharacterChange: (name: string) => void;
     onAdd: (systemName: string, planet: SystemPlanet) => void;
 }
 
-function PlanetPicker({ plansUrl, onAdd }: PlanetPickerProps) {
+function PlanetPicker({ plansUrl, targetCharacter, onTargetCharacterChange, onAdd }: PlanetPickerProps) {
     const [query, setQuery] = useState('');
     const [results, setResults] = useState<SystemResult[]>([]);
     const [system, setSystem] = useState<SystemResult | null>(null);
@@ -659,8 +773,20 @@ function PlanetPicker({ plansUrl, onAdd }: PlanetPickerProps) {
                         </div>
                     )}
                 </div>
+                <div>
+                    <label className="block text-xs text-eve-muted mb-1">Hinzufügen für Charakter</label>
+                    <input
+                        type="text"
+                        list="pi-planner-characters"
+                        className="bg-black/40 border border-eve-border rounded px-2 py-1 text-slate-200 w-56"
+                        placeholder="Charakter oder neuer Alt"
+                        value={targetCharacter}
+                        maxLength={100}
+                        onChange={(event) => onTargetCharacterChange(event.target.value)}
+                    />
+                </div>
                 <div className="flex-grow">
-                    <div className="text-xs text-eve-muted mb-1">{system ? `Planeten in ${system.name} (Klick fügt den Planeten zum Plan hinzu, mehrfach für mehrere Charaktere)` : 'Wähle ein System, um seine Planeten zu sehen.'}</div>
+                    <div className="text-xs text-eve-muted mb-1">{system ? `Planeten in ${system.name} (Klick fügt den Planeten für den gewählten Charakter hinzu)` : 'Wähle ein System, um seine Planeten zu sehen.'}</div>
                     <div className="flex flex-wrap gap-2">
                         {planets.map((planet) => (
                             <button
@@ -680,7 +806,7 @@ function PlanetPicker({ plansUrl, onAdd }: PlanetPickerProps) {
     );
 }
 
-interface PlanetCardProps {
+interface PlanetRowProps {
     planet: PlanPlanet;
     catalog: Catalog;
     schematicsByOutput: Record<number, Schematic>;
@@ -692,7 +818,8 @@ interface PlanetCardProps {
     onDuplicate: () => void;
 }
 
-function PlanetCard({ planet, catalog, schematicsByOutput, commoditiesByTypeId, check, getTypeIconUrl, onChange, onRemove, onDuplicate }: PlanetCardProps) {
+// One planet per row: planet, production lines, material flow, actions
+function PlanetRow({ planet, catalog, schematicsByOutput, commoditiesByTypeId, check, getTypeIconUrl, onChange, onRemove, onDuplicate }: PlanetRowProps) {
     const netRates = computeNetRates(planet, schematicsByOutput, commoditiesByTypeId);
     const exports: [number, number][] = [];
     const imports: [number, number][] = [];
@@ -727,55 +854,48 @@ function PlanetCard({ planet, catalog, schematicsByOutput, commoditiesByTypeId, 
     };
 
     return (
-        <div className="bg-eve-card border border-eve-border rounded-lg overflow-hidden break-inside-avoid mb-6">
-            <div className="flex items-start justify-between gap-3 p-3 bg-black/30 border-b border-white/5">
-                <div className="min-w-0">
-                    <div className="font-bold text-white">
-                        {planet.planetName} <span className="text-xs font-normal text-eve-muted">{planetTypeLabel(planet.planetType)}</span>
-                    </div>
-                    <input
-                        type="text"
-                        list="pi-planner-characters"
-                        className="mt-1 w-48 bg-black/40 border border-eve-border rounded px-2 py-0.5 text-xs text-slate-200"
-                        placeholder="Charakter (frei wählbar)"
-                        value={planet.characterName}
-                        maxLength={100}
-                        onChange={(event) => onChange({ characterName: event.target.value })}
-                    />
+        <div className="grid grid-cols-1 lg:grid-cols-[12rem_minmax(0,1fr)_minmax(0,24rem)_6rem] gap-x-4 gap-y-2 px-4 py-3 border-t border-white/5 hover:bg-white/[0.02]">
+            <div className="min-w-0">
+                <div className="font-bold text-white">
+                    {planet.planetName} <span className="text-xs font-normal text-eve-muted">{planetTypeLabel(planet.planetType)}</span>
                 </div>
-                <div className="flex gap-2 text-xs">
-                    <button type="button" className="text-eve-muted hover:text-slate-200" onClick={onDuplicate} title="Gleichen Planeten für einen weiteren Charakter anlegen">Duplizieren</button>
-                    <button type="button" className="text-rose-300 hover:text-rose-200" onClick={onRemove}>Entfernen</button>
-                </div>
+                <input
+                    type="text"
+                    list="pi-planner-characters"
+                    className="mt-1 w-full bg-black/40 border border-eve-border rounded px-2 py-0.5 text-xs text-slate-300"
+                    placeholder="Charakter"
+                    title="Charakter ändern verschiebt den Planeten in dessen Gruppe"
+                    value={planet.characterName}
+                    maxLength={100}
+                    onChange={(event) => onChange({ characterName: event.target.value })}
+                />
             </div>
 
-            <div className="p-3 flex flex-col gap-2">
+            <div className="flex flex-col gap-1 min-w-0">
                 {planet.lines.map((line, index) => {
                     const schematic = schematicsByOutput[line.typeId];
                     const perDay = schematic ? (schematic.outputQuantity * line.factories * SECONDS_PER_HOUR * 24) / schematic.cycleTime : 0;
                     return (
                         <div key={line.typeId} className="flex items-center gap-2 text-sm">
-                            <img src={getTypeIconUrl(line.typeId)} alt="" className="w-6 h-6 rounded shrink-0" loading="lazy" />
-                            <span className="flex-grow min-w-0 truncate text-slate-200">
-                                <span className="text-[10px] text-eve-muted mr-1">P{schematic?.tier ?? '?'}</span>
-                                {schematic?.name ?? line.typeId}
-                            </span>
+                            <img src={getTypeIconUrl(line.typeId)} alt="" className="w-5 h-5 rounded shrink-0" loading="lazy" />
+                            <span className="text-[10px] text-eve-muted w-5 shrink-0">P{schematic?.tier ?? '?'}</span>
+                            <span className="min-w-0 flex-grow truncate text-slate-200">{schematic?.name ?? line.typeId}</span>
                             <input
                                 type="number"
                                 min={1}
                                 max={200}
-                                className="w-16 bg-black/40 border border-eve-border rounded px-1 py-0.5 text-right font-mono text-slate-200"
+                                className="w-14 bg-black/40 border border-eve-border rounded px-1 py-0.5 text-right font-mono text-slate-200"
                                 value={line.factories}
                                 onChange={(event) => updateLine(index, { factories: Math.max(1, Math.min(200, parseInt(event.target.value, 10) || 1)) })}
                                 title="Anzahl Fabriken"
                             />
-                            <span className="w-24 text-right text-xs font-mono text-emerald-300" title="Ausstoß pro Tag">{formatThousands(Math.round(perDay))}/Tag</span>
-                            <button type="button" className="text-eve-muted hover:text-rose-300 text-xs" onClick={() => onChange({ lines: planet.lines.filter((_, lineIndex) => lineIndex !== index) })} aria-label="Produkt entfernen">x</button>
+                            <span className="w-24 text-right text-xs font-mono text-emerald-300 shrink-0" title="Ausstoß pro Tag">{formatThousands(Math.round(perDay))}/Tag</span>
+                            <button type="button" className="text-eve-muted hover:text-rose-300 text-xs w-4 shrink-0" onClick={() => onChange({ lines: planet.lines.filter((_, lineIndex) => lineIndex !== index) })} aria-label="Produkt entfernen">x</button>
                         </div>
                     );
                 })}
-                <select className="bg-black/40 border border-eve-border rounded px-2 py-1 text-sm text-slate-300" value="" onChange={(event) => addLine(parseInt(event.target.value, 10))}>
-                    <option value="">+ Produkt hinzufügen</option>
+                <select className="self-start bg-black/40 border border-eve-border rounded px-2 py-0.5 text-xs text-slate-300" value="" onChange={(event) => addLine(parseInt(event.target.value, 10))}>
+                    <option value="">+ Produkt</option>
                     {Object.keys(buildableByTier).map(Number).sort().map((tier) => (
                         <optgroup key={tier} label={`P${tier}`}>
                             {buildableByTier[tier].map((schematic) => (
@@ -788,16 +908,19 @@ function PlanetCard({ planet, catalog, schematicsByOutput, commoditiesByTypeId, 
                 </select>
             </div>
 
-            {(check?.rawMaterials.length || exports.length || imports.length || check?.warnings.length) ? (
-                <div className="px-3 pb-3 flex flex-col gap-1.5 text-xs">
-                    {check && check.rawMaterials.length > 0 && (
-                        <RateChips label="Abbau" entries={check.rawMaterials.map((raw) => [raw.typeId, raw.perHour] as [number, number])} commoditiesByTypeId={commoditiesByTypeId} tone="slate" unavailable={check.rawMaterials.filter((raw) => !raw.available).map((raw) => raw.typeId)} />
-                    )}
-                    {imports.length > 0 && <RateChips label="Braucht" entries={imports} commoditiesByTypeId={commoditiesByTypeId} tone="amber" />}
-                    {exports.length > 0 && <RateChips label="Liefert" entries={exports} commoditiesByTypeId={commoditiesByTypeId} tone="emerald" />}
-                    {check?.warnings.map((warning) => <div key={warning} className="text-rose-300">{warning}</div>)}
-                </div>
-            ) : null}
+            <div className="flex flex-col gap-1 text-xs min-w-0">
+                {check && check.rawMaterials.length > 0 && (
+                    <RateChips label="Abbau" entries={check.rawMaterials.map((raw) => [raw.typeId, raw.perHour] as [number, number])} commoditiesByTypeId={commoditiesByTypeId} tone="slate" unavailable={check.rawMaterials.filter((raw) => !raw.available).map((raw) => raw.typeId)} />
+                )}
+                {imports.length > 0 && <RateChips label="Braucht" entries={imports} commoditiesByTypeId={commoditiesByTypeId} tone="amber" />}
+                {exports.length > 0 && <RateChips label="Liefert" entries={exports} commoditiesByTypeId={commoditiesByTypeId} tone="emerald" />}
+                {check?.warnings.map((warning) => <div key={warning} className="text-rose-300">{warning}</div>)}
+            </div>
+
+            <div className="flex lg:flex-col gap-2 lg:items-end text-xs">
+                <button type="button" className="text-eve-muted hover:text-slate-200" onClick={onDuplicate} title="Gleichen Planeten für einen weiteren Charakter anlegen">Duplizieren</button>
+                <button type="button" className="text-rose-300 hover:text-rose-200" onClick={onRemove}>Entfernen</button>
+            </div>
         </div>
     );
 }
