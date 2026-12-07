@@ -341,62 +341,132 @@ interface MaterialBalanceProps {
     getTypeIconUrl: (typeId: number) => string;
 }
 
+const TIER_LABELS: Record<number, string> = {
+    1: 'Basic Commodities',
+    2: 'Refined Commodities',
+    3: 'Specialized Commodities',
+    4: 'Advanced Commodities',
+};
+
+// One tile per processing tier, all tiles share the same column widths
 export function MaterialBalance({ materials, flowNodes, getTypeIconUrl }: MaterialBalanceProps) {
     const flowNodesByTypeId: Record<number, FlowNode> = {};
     for (const node of flowNodes) {
         flowNodesByTypeId[node.typeId] = node;
     }
 
+    const materialsByTier: Record<number, Material[]> = {};
+    for (const material of materials) {
+        (materialsByTier[material.tier] ??= []).push(material);
+    }
+    const tiers = Object.keys(materialsByTier).map(Number).sort((first, second) => first - second);
+
+    if (tiers.length === 0) {
+        return <div className="bg-eve-card border border-eve-border rounded-lg p-6 text-center text-eve-muted">Keine Materialien zwischen Planeten.</div>;
+    }
+
     return (
-        <div className="bg-eve-card border border-eve-border rounded-lg overflow-x-auto">
-            <table className="w-full text-sm min-w-[900px]">
-                <thead>
-                    <tr className="text-[11px] text-eve-muted uppercase tracking-wider bg-black/30">
-                        <th className="text-left font-normal px-4 py-2">Material</th>
-                        <th className="text-right font-normal px-2 py-2" title="Planeten / Fabriken, die das Material herstellen">Zähler</th>
-                        <th className="text-left font-normal px-2 py-2">Hergestellt auf</th>
-                        <th className="text-left font-normal px-2 py-2">Gebraucht auf</th>
-                        <th className="text-right font-normal px-2 py-2">Bilanz/Tag</th>
-                        <th className="text-right font-normal px-2 py-2">Lager</th>
-                        <th className="text-right font-normal px-4 py-2">Reicht</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {materials.map((material) => {
-                        const balancePerDay = material.balancePerHour * 24;
-                        const daysCovered = balancePerDay < 0 ? material.stock / -balancePerDay : null;
-                        return (
-                            <tr key={material.typeId} className="border-t border-white/5 align-top">
-                                <td className="px-4 py-2">
-                                    <span className="flex items-center gap-2">
-                                        <img src={getTypeIconUrl(material.typeId)} alt="" className="w-6 h-6 rounded shrink-0" loading="lazy" />
-                                        <span className="text-slate-200">{material.name}</span>
-                                        <span className="text-[10px] text-eve-muted">P{material.tier}</span>
-                                    </span>
-                                </td>
-                                <td className="px-2 py-2 text-right text-xs font-mono text-slate-300 whitespace-nowrap">
-                                    {flowNodesByTypeId[material.typeId]
-                                        ? `${flowNodesByTypeId[material.typeId].planets} / ${flowNodesByTypeId[material.typeId].factories}`
-                                        : '-'}
-                                </td>
-                                <td className="px-2 py-2 text-xs">
-                                    <PlanetRateList entries={material.producers} emptyText="nirgends" />
-                                </td>
-                                <td className="px-2 py-2 text-xs">
-                                    <PlanetRateList entries={material.consumers} emptyText="nirgends (Endprodukt)" />
-                                </td>
-                                <td className={`px-2 py-2 text-right font-mono ${balancePerDay < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
-                                    {balancePerDay > 0 ? '+' : ''}{formatThousands(Math.round(balancePerDay))}
-                                </td>
-                                <td className="px-2 py-2 text-right font-mono text-slate-300">{formatThousands(material.stock)}</td>
-                                <td className={`px-4 py-2 text-right font-mono ${daysCovered !== null && daysCovered < 14 ? 'text-amber-300' : 'text-eve-muted'}`}>
-                                    {daysCovered === null ? '-' : `${formatThousands(Math.floor(daysCovered))} Tage`}
-                                </td>
-                            </tr>
-                        );
-                    })}
-                </tbody>
-            </table>
+        <div className="flex flex-col gap-6">
+            {tiers.map((tier) => (
+                <MaterialTierTile
+                    key={tier}
+                    tier={tier}
+                    materials={materialsByTier[tier]}
+                    flowNodesByTypeId={flowNodesByTypeId}
+                    getTypeIconUrl={getTypeIconUrl}
+                />
+            ))}
+        </div>
+    );
+}
+
+interface MaterialTierTileProps {
+    tier: number;
+    materials: Material[];
+    flowNodesByTypeId: Record<number, FlowNode>;
+    getTypeIconUrl: (typeId: number) => string;
+}
+
+function MaterialTierTile({ tier, materials, flowNodesByTypeId, getTypeIconUrl }: MaterialTierTileProps) {
+    let shortCount = 0;
+    let surplusCount = 0;
+    for (const material of materials) {
+        if (material.balancePerHour < -0.001) {
+            shortCount++;
+        } else if (material.balancePerHour > 0.001) {
+            surplusCount++;
+        }
+    }
+
+    return (
+        <div className="bg-eve-card border border-eve-border rounded-lg overflow-hidden">
+            <div className="flex flex-wrap justify-between items-center gap-3 px-4 py-3 bg-black/30 border-b border-white/5">
+                <h3 className="text-lg font-bold text-white m-0">
+                    P{tier} <span className="text-sm font-normal text-eve-muted">{TIER_LABELS[tier] ?? ''}</span>
+                </h3>
+                <div className="flex gap-2 text-xs">
+                    <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-eve-muted">{materials.length} Materialien</span>
+                    {shortCount > 0 && <span className="px-2 py-0.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-300">{shortCount} mit Defizit</span>}
+                    {surplusCount > 0 && <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">{surplusCount} mit Überschuss</span>}
+                </div>
+            </div>
+            <div className="overflow-x-auto">
+                <table className="w-full text-sm min-w-[900px] table-fixed">
+                    <colgroup>
+                        <col className="w-[13rem]" />
+                        <col />
+                        <col />
+                        <col className="w-[5.5rem]" />
+                        <col className="w-[6.5rem]" />
+                        <col className="w-[6.5rem]" />
+                    </colgroup>
+                    <thead>
+                        <tr className="text-[11px] text-eve-muted uppercase tracking-wider">
+                            <th className="text-left font-normal px-4 py-2" title="Zähler: Planeten und Fabriken, die das Material insgesamt herstellen, auch zur eigenen Weiterverarbeitung">Material</th>
+                            <th className="text-left font-normal px-2 py-2" title="Planeten, die mehr herstellen, als sie selbst verarbeiten">Überschuss von</th>
+                            <th className="text-left font-normal px-2 py-2" title="Planeten, die das Material von außen brauchen">Bedarf auf</th>
+                            <th className="text-right font-normal px-2 py-2">Bilanz/Tag</th>
+                            <th className="text-right font-normal px-2 py-2">Lager</th>
+                            <th className="text-right font-normal px-4 py-2">Reicht</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {materials.map((material) => {
+                            const balancePerDay = material.balancePerHour * 24;
+                            const daysCovered = balancePerDay < 0 ? material.stock / -balancePerDay : null;
+                            const flowNode = flowNodesByTypeId[material.typeId];
+                            return (
+                                <tr key={material.typeId} className="border-t border-white/10 align-top hover:bg-white/[0.02]">
+                                    <td className="px-4 py-2.5">
+                                        <span className="flex items-center gap-2 min-w-0">
+                                            <img src={getTypeIconUrl(material.typeId)} alt="" className="w-6 h-6 rounded shrink-0" loading="lazy" />
+                                            <span className="min-w-0">
+                                                <span className="block text-slate-200 truncate">{material.name}</span>
+                                                <span className="block text-[11px] text-eve-muted">
+                                                    {flowNode ? `${flowNode.planets} Planeten · ${flowNode.factories} Fabriken` : 'wird nicht hergestellt'}
+                                                </span>
+                                            </span>
+                                        </span>
+                                    </td>
+                                    <td className="px-2 py-2.5 text-xs">
+                                        <PlanetRateList entries={material.producers} emptyText="kein Überschuss" />
+                                    </td>
+                                    <td className="px-2 py-2.5 text-xs">
+                                        <PlanetRateList entries={material.consumers} emptyText="kein Bedarf (Endprodukt)" />
+                                    </td>
+                                    <td className={`px-2 py-2.5 text-right font-mono ${balancePerDay < -0.01 ? 'text-rose-300' : 'text-emerald-300'}`}>
+                                        {balancePerDay > 0.01 ? '+' : ''}{formatThousands(Math.round(balancePerDay))}
+                                    </td>
+                                    <td className="px-2 py-2.5 text-right font-mono text-slate-300">{formatThousands(material.stock)}</td>
+                                    <td className={`px-4 py-2.5 text-right font-mono whitespace-nowrap ${daysCovered !== null && daysCovered < 14 ? 'text-amber-300' : 'text-eve-muted'}`}>
+                                        {daysCovered === null ? '-' : `${formatThousands(Math.floor(daysCovered))} Tage`}
+                                    </td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
+            </div>
         </div>
     );
 }
@@ -409,8 +479,8 @@ function PlanetRateList({ entries, emptyText }: { entries: (Producer | Consumer)
         <span className="flex flex-col gap-0.5">
             {entries.map((entry) => (
                 <span key={`${entry.characterId}-${entry.planetId}`} className="flex justify-between gap-3">
-                    <span className="text-slate-300">{planetLabel(entry)}</span>
-                    <span className="font-mono text-eve-muted">{formatRate(entry.perHour, 24)}/Tag</span>
+                    <span className="text-slate-300 truncate" title={planetLabel(entry)}>{planetLabel(entry)}</span>
+                    <span className="font-mono text-eve-muted shrink-0">{formatRate(entry.perHour, 24)}/Tag</span>
                 </span>
             ))}
         </span>
