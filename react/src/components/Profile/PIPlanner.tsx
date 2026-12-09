@@ -159,6 +159,13 @@ async function requestJson<T>(url: string, method = 'GET', body?: unknown): Prom
     return data as T;
 }
 
+// Null when cancelled or empty
+function askCharacterName(question: string, defaultName: string): string | null {
+    const answer = window.prompt(question, defaultName);
+    const name = answer?.trim() ?? '';
+    return name !== '' ? name.slice(0, 100) : null;
+}
+
 function createEntryId(): string {
     return 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
@@ -668,8 +675,23 @@ export default function PIPlanner({ charactersList, plansUrl, stockUrl, getTypeI
                                                         check={evaluation?.planets[planet.id]}
                                                         getTypeIconUrl={getTypeIconUrl}
                                                         onChange={(changes) => updatePlanet(planet.id, changes)}
-                                                        onRemove={() => updatePlanets((planets) => planets.filter((entry) => entry.id !== planet.id))}
-                                                        onDuplicate={() => updatePlanets((planets) => [...planets, { ...planet, id: createEntryId(), characterName: '' }])}
+                                                        onRemove={() => {
+                                                            if (window.confirm(`${planet.planetName} mit allen Produkten aus dem Plan entfernen?`)) {
+                                                                updatePlanets((planets) => planets.filter((entry) => entry.id !== planet.id));
+                                                            }
+                                                        }}
+                                                        onDuplicate={() => {
+                                                            const characterName = askCharacterName(`${planet.planetName} für welchen Charakter duplizieren?`, '');
+                                                            if (characterName !== null) {
+                                                                updatePlanets((planets) => [...planets, { ...planet, id: createEntryId(), characterName }]);
+                                                            }
+                                                        }}
+                                                        onChangeCharacter={() => {
+                                                            const characterName = askCharacterName(`Neuer Charakter für ${planet.planetName}:`, planet.characterName);
+                                                            if (characterName !== null) {
+                                                                updatePlanet(planet.id, { characterName });
+                                                            }
+                                                        }}
                                                     />
                                                 ))}
                                             </div>
@@ -844,10 +866,11 @@ interface PlanetRowProps {
     onChange: (changes: Partial<PlanPlanet>) => void;
     onRemove: () => void;
     onDuplicate: () => void;
+    onChangeCharacter: () => void;
 }
 
 // One planet per row: planet, production lines, material flow, actions
-function PlanetRow({ planet, catalog, schematicsByOutput, commoditiesByTypeId, check, getTypeIconUrl, onChange, onRemove, onDuplicate }: PlanetRowProps) {
+function PlanetRow({ planet, catalog, schematicsByOutput, commoditiesByTypeId, check, getTypeIconUrl, onChange, onRemove, onDuplicate, onChangeCharacter }: PlanetRowProps) {
     const netRates = computeNetRates(planet, schematicsByOutput, commoditiesByTypeId);
     const exports: [number, number][] = [];
     const imports: [number, number][] = [];
@@ -882,21 +905,9 @@ function PlanetRow({ planet, catalog, schematicsByOutput, commoditiesByTypeId, c
     };
 
     return (
-        <div className="grid grid-cols-1 lg:grid-cols-[12rem_minmax(0,1fr)_minmax(0,24rem)_6rem] gap-x-4 gap-y-2 px-4 py-3 border-t border-white/5 hover:bg-white/[0.02]">
-            <div className="min-w-0">
-                <div className="font-bold text-white">
-                    {planet.planetName} <span className="text-xs font-normal text-eve-muted">{planetTypeLabel(planet.planetType)}</span>
-                </div>
-                <input
-                    type="text"
-                    list="pi-planner-characters"
-                    className="mt-1 w-full bg-black/40 border border-eve-border rounded px-2 py-0.5 text-xs text-slate-300"
-                    placeholder="Charakter"
-                    title="Charakter ändern verschiebt den Planeten in dessen Gruppe"
-                    value={planet.characterName}
-                    maxLength={100}
-                    onChange={(event) => onChange({ characterName: event.target.value })}
-                />
+        <div className="grid grid-cols-1 lg:grid-cols-[7.5rem_minmax(0,1fr)_minmax(0,21rem)_8rem] gap-x-4 gap-y-2 px-4 py-3 border-t border-white/5 hover:bg-white/[0.02]">
+            <div className="min-w-0 font-bold text-white">
+                {planet.planetName} <span className="block text-xs font-normal text-eve-muted">{planetTypeLabel(planet.planetType)}</span>
             </div>
 
             <div className="flex flex-col gap-1 min-w-0">
@@ -904,21 +915,28 @@ function PlanetRow({ planet, catalog, schematicsByOutput, commoditiesByTypeId, c
                     const schematic = schematicsByOutput[line.typeId];
                     const perDay = schematic ? (schematic.outputQuantity * line.factories * SECONDS_PER_HOUR * 24) / schematic.cycleTime : 0;
                     return (
-                        <div key={line.typeId} className="flex items-center gap-2 text-sm">
-                            <img src={getTypeIconUrl(line.typeId)} alt="" className="w-5 h-5 rounded shrink-0" loading="lazy" />
-                            <span className="text-[10px] text-eve-muted w-5 shrink-0">P{schematic?.tier ?? '?'}</span>
-                            <span className="min-w-0 flex-grow truncate text-slate-200">{schematic?.name ?? line.typeId}</span>
+                        <div key={line.typeId} className="grid grid-cols-[1.25rem_1.25rem_minmax(0,1fr)_3.5rem_5.5rem_auto] items-center gap-2 text-sm">
+                            <img src={getTypeIconUrl(line.typeId)} alt="" className="w-5 h-5 rounded" loading="lazy" />
+                            <span className="text-[10px] text-eve-muted">P{schematic?.tier ?? '?'}</span>
+                            <span className="truncate text-slate-200" title={schematic?.name}>{schematic?.name ?? line.typeId}</span>
                             <input
                                 type="number"
                                 min={1}
                                 max={200}
-                                className="w-14 bg-black/40 border border-eve-border rounded px-1 py-0.5 text-right font-mono text-slate-200"
+                                className="w-full bg-black/40 border border-eve-border rounded px-1 py-0.5 text-right font-mono text-slate-200"
                                 value={line.factories}
                                 onChange={(event) => updateLine(index, { factories: Math.max(1, Math.min(200, parseInt(event.target.value, 10) || 1)) })}
                                 title="Anzahl Fabriken"
                             />
-                            <span className="w-24 text-right text-xs font-mono text-emerald-300 shrink-0" title="Ausstoß pro Tag">{formatThousands(Math.round(perDay))}/Tag</span>
-                            <button type="button" className="text-eve-muted hover:text-rose-300 text-xs w-4 shrink-0" onClick={() => onChange({ lines: planet.lines.filter((_, lineIndex) => lineIndex !== index) })} aria-label="Produkt entfernen">x</button>
+                            <span className="text-right text-xs font-mono text-emerald-300" title="Ausstoß pro Tag">{formatThousands(Math.round(perDay))}/Tag</span>
+                            <button
+                                type="button"
+                                className="px-1.5 py-0.5 rounded border border-white/10 text-[11px] text-eve-muted hover:text-rose-300 hover:border-rose-500/40"
+                                onClick={() => onChange({ lines: planet.lines.filter((_, lineIndex) => lineIndex !== index) })}
+                                title={`${schematic?.name ?? 'Produkt'} von diesem Planeten entfernen`}
+                            >
+                                Entfernen
+                            </button>
                         </div>
                     );
                 })}
@@ -945,9 +963,10 @@ function PlanetRow({ planet, catalog, schematicsByOutput, commoditiesByTypeId, c
                 {check?.warnings.map((warning) => <div key={warning} className="text-rose-300">{warning}</div>)}
             </div>
 
-            <div className="flex lg:flex-col gap-2 lg:items-end text-xs">
+            <div className="flex flex-wrap lg:flex-col gap-2 lg:items-end text-xs">
+                <button type="button" className="text-eve-muted hover:text-slate-200" onClick={onChangeCharacter} title="Planet einem anderen Charakter zuordnen">Charakter ändern</button>
                 <button type="button" className="text-eve-muted hover:text-slate-200" onClick={onDuplicate} title="Gleichen Planeten für einen weiteren Charakter anlegen">Duplizieren</button>
-                <button type="button" className="text-rose-300 hover:text-rose-200" onClick={onRemove}>Entfernen</button>
+                <button type="button" className="text-rose-300 hover:text-rose-200" onClick={onRemove} title="Entfernt den Planeten mit allen Produkten aus dem Plan">Planet entfernen</button>
             </div>
         </div>
     );
