@@ -47,6 +47,7 @@ Lokale Secrets (z. B. `ESI_TOKEN_KEY`, EVE-SSO-Zugangsdaten, Discord-Webhooks) g
 | Passwort zurücksetzen | `ddev php bin/console app:reset-password <username> [<password>]` |
 | Discord-Webhook testen | `ddev php bin/console app:discord:test [<channel>]` |
 | Tracking-Vorlagen anlegen | `ddev php bin/console app:seed:tracking-templates` |
+| Stationsbeiträge einmalig aus xlsx importieren | `ddev php bin/console app:station-fee:import <datei.xlsx> [--year=2026] [--map="Name=username"] [--skip=Name] [--dry-run]` |
 | Tests | `ddev php bin/phpunit` |
 | Statische Analyse (PHPStan, Level 5) | `ddev exec vendor/bin/phpstan analyse --memory-limit=1G` |
 

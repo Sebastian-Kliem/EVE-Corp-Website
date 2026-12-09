@@ -1,0 +1,35 @@
+{% extends 'base.html.twig' %}
+
+{% block title %}Stationsbetrieb{% endblock %}
+
+{% block body %}
+<div class="w-full px-6 mt-10 mb-12">
+    <div class="flex flex-wrap gap-6 items-center mb-8">
+        <div class="flex-1">
+            <h1 class="text-3xl font-semibold mb-2 text-white text-gradient">
+                Stationsbetrieb
+            </h1>
+            <p class="text-sm text-eve-muted">
+                Monatsbeiträge für den Betrieb unserer Stationen. Guthaben = alle Zahlungen minus Beiträge bis einschließlich des laufenden Monats; Vorauszahlungen werden automatisch angerechnet.
+            </p>
+        </div>
+    </div>
+
+    {% set stationFeeProps = {
+        initialState: initialState,
+        canManage: canManage,
+        apiEndpoints: {
+            state: path('app_corp_station_fees_state'),
+            rate: path('app_corp_station_fees_rate'),
+            members: path('app_corp_station_fees_member_add'),
+            member: path('app_corp_station_fees_member_delete', { id: 0 }),
+            memberPauses: path('app_corp_station_fees_pause_add', { id: 0 }),
+            pause: path('app_corp_station_fees_pause_update', { id: 0 }),
+            payments: path('app_corp_station_fees_payment_add'),
+            payment: path('app_corp_station_fees_payment_update', { id: 0 })
+        }
+    } %}
+
+    <div data-react-component="StationFees" data-react-props="{{ stationFeeProps|json_encode|e('html_attr') }}"></div>
+</div>
+{% endblock %}
