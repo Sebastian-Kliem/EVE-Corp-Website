@@ -171,7 +171,7 @@ class NavigationMenu
                     ['label' => 'Orders & Aufträge', 'route' => 'app_order_list'],
                     ['label' => 'Corp-Inventar', 'route' => 'app_dashboard_corp_assets_overview'],
                     ['label' => 'Stationen', 'route' => 'app_corp_structures'],
-                    ['label' => 'Stationsbetrieb', 'route' => 'app_corp_station_fees', 'role' => 'ROLE_ADMIN'],
+                    ['label' => 'Stationsbetrieb', 'route' => 'app_corp_station_fees'],
                     ['label' => 'Verteidigungsdoktrin', 'route' => 'app_corp_defense_doctrine'],
                     ['label' => 'Vorschläge', 'route' => 'app_suggestions'],
                 ],

@@ -22,8 +22,7 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
  * Monthly station fees: every member can see them, CEOs and above record payments and manage members.
  */
 #[Route('/corp/station-fees')]
-// Admin only during the live review, later ROLE_MEMBER
-#[IsGranted('ROLE_ADMIN')]
+#[IsGranted('ROLE_MEMBER')]
 class StationFeeController extends AbstractController
 {
     public function __construct(

@@ -250,7 +250,7 @@ export default function StationFeeMemberTable({ state, canManage, isBusy, apiEnd
                                                     className={secondaryButtonClass}
                                                     onClick={() => setOpenPauseEditorId(openPauseEditorId === member.id ? null : member.id)}
                                                 >
-                                                    Pausen{member.pauses.length > 0 ? ` (${member.pauses.length})` : ''}
+                                                    Pause{member.pauses.length > 0 ? ` (${member.pauses.length})` : ''}
                                                 </button>
                                                 {member.paid === 0 && (
                                                     <button type="button" className={dangerButtonClass} disabled={isBusy} onClick={() => removeMember(member)}>
