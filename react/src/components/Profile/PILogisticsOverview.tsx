@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatThousands } from '../../utils/numberFormat';
-import PIFlowDiagram, { FlowEdge, FlowNode } from './PIFlowDiagram';
+import PIFlowDiagram, { capacityShortfallPerHour, FlowEdge, FlowNode, utilizationPercent } from './PIFlowDiagram';
 import CollapseAllButtons from './CollapseAllButtons';
 import { useCollapsedSections } from '../../utils/collapsedSections';
 
@@ -102,23 +102,37 @@ function formatRate(perHour: number, hours: number): string {
     return formatThousands(Math.round(perHour * hours));
 }
 
+function countLabel(count: number, singular: string, plural: string): string {
+    return `${count} ${count === 1 ? singular : plural}`;
+}
+
 function planetLabel(planet: PlanetReference): string {
     return `${planet.planetName} (${planet.characterName})`;
 }
 
-// Groups deliveries by the launchpads they are unloaded into
-function groupByLaunchpad(deliveries: Delivery[], unassignedLabel = 'Kein Launchpad zugeordnet'): { key: string; labels: string[]; deliveries: Delivery[] }[] {
-    const groups: { key: string; labels: string[]; deliveries: Delivery[] }[] = [];
+interface LaunchpadDelivery extends Delivery {
+    sharedWith: string[];
+}
+
+// One group per launchpad; a material fed from several pads is split evenly between them
+function groupByLaunchpad(deliveries: Delivery[], unassignedLabel = 'Kein Launchpad zugeordnet'): { label: string; deliveries: LaunchpadDelivery[] }[] {
+    const groups: { label: string; deliveries: LaunchpadDelivery[] }[] = [];
     for (const delivery of deliveries) {
-        const labels = delivery.launchpads.map((launchpad) => launchpad.label);
-        const key = labels.length > 0 ? labels.join(' + ') : unassignedLabel;
-        let group = groups.find((entry) => entry.key === key);
-        if (!group) {
-            group = { key, labels, deliveries: [] };
-            groups.push(group);
+        const labels = delivery.launchpads.length > 0 ? delivery.launchpads.map((launchpad) => launchpad.label) : [unassignedLabel];
+        for (const label of labels) {
+            let group = groups.find((entry) => entry.label === label);
+            if (!group) {
+                group = { label, deliveries: [] };
+                groups.push(group);
+            }
+            group.deliveries.push({
+                ...delivery,
+                perHour: delivery.perHour / labels.length,
+                sharedWith: labels.filter((other) => other !== label),
+            });
         }
-        group.deliveries.push(delivery);
     }
+    groups.sort((first, second) => first.label.localeCompare(second.label));
     return groups;
 }
 
@@ -195,7 +209,7 @@ export default function PILogisticsOverview({ logisticsUrl, getTypeIconUrl }: PI
         <div className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-4 bg-eve-card border border-eve-border rounded-lg p-4">
                 <p className="text-sm text-eve-muted m-0 max-w-3xl">
-                    Abgeleitet aus den Fabriken und Routen deiner Planeten bei voller Auslastung. Rohstoffe (P0) werden auf dem Planeten verarbeitet und fehlen hier.
+                    Abgeleitet aus den Fabriken und Routen deiner Planeten. Fabriken laufen nur so weit, wie Extraktoren, eigene Fabriken und Überschüsse anderer Planeten sie versorgen; was niemand herstellt, kommt aus dem Lager. Rohstoffe (P0) werden auf dem Planeten verarbeitet und fehlen hier.
                     {data.oldestSync && <> Ältester PI-Sync: {new Date(data.oldestSync).toLocaleString('de-DE')}.</>}
                 </p>
                 <div className="flex flex-wrap items-center gap-4 text-sm">
@@ -252,6 +266,27 @@ function destinationKey(destination: Destination): string {
     return `${destination.planetId}-${destination.characterId}`;
 }
 
+interface CharacterDestinations {
+    key: string;
+    characterName: string;
+    destinations: Destination[];
+}
+
+// Destinations arrive sorted by character, so consecutive entries form a group
+function groupByCharacter(destinations: Destination[]): CharacterDestinations[] {
+    const groups: CharacterDestinations[] = [];
+    for (const destination of destinations) {
+        const key = `character:${destination.characterId}`;
+        let group = groups.find((entry) => entry.key === key);
+        if (!group) {
+            group = { key, characterName: destination.characterName, destinations: [] };
+            groups.push(group);
+        }
+        group.destinations.push(destination);
+    }
+    return groups;
+}
+
 export function DestinationList({ destinations, materialsByTypeId, intervalHours, getTypeIconUrl, unassignedLabel, collapseStorageKey = 'pi_logistics_destinations_collapsed' }: DestinationListProps) {
     const collapsed = useCollapsedSections(collapseStorageKey);
 
@@ -259,55 +294,48 @@ export function DestinationList({ destinations, materialsByTypeId, intervalHours
         return <div className="bg-eve-card border border-eve-border rounded-lg p-6 text-center text-eve-muted">Keine Planeten benötigen Lieferungen.</div>;
     }
 
-    const allKeys = destinations.map(destinationKey);
+    const characterGroups = groupByCharacter(destinations);
+    const characterKeys = characterGroups.map((group) => group.key);
+    const allKeys = [...characterKeys, ...destinations.map(destinationKey)];
 
-    // One planet per row, its launchpads side by side below the header
+    // One card per character, inside one planet per row with its launchpads stacked below
     return (
         <div className="flex flex-col gap-4">
             <div className="flex justify-end">
-                <CollapseAllButtons onCollapseAll={() => collapsed.setAll(allKeys, true)} onExpandAll={() => collapsed.setAll(allKeys, false)} />
+                <CollapseAllButtons onCollapseAll={() => collapsed.setAll(characterKeys, true)} onExpandAll={() => collapsed.setAll(allKeys, false)} />
             </div>
-            {destinations.map((destination) => {
-                const key = destinationKey(destination);
-                const isCollapsed = collapsed.isCollapsed(key);
-                const launchpadGroups = groupByLaunchpad(destination.deliveries, unassignedLabel);
+            {characterGroups.map((group) => {
+                const isCollapsed = collapsed.isCollapsed(group.key);
+                let deliveryCount = 0;
+                for (const destination of group.destinations) {
+                    deliveryCount += destination.deliveries.length;
+                }
                 return (
-                    <div key={key} className="bg-eve-card border border-eve-border rounded-lg overflow-hidden">
+                    <div key={group.key} className="bg-eve-card border border-eve-border rounded-lg overflow-hidden">
                         <button
                             type="button"
-                            className={`w-full flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 bg-black/30 text-left ${isCollapsed ? '' : 'border-b border-white/5'}`}
-                            onClick={() => collapsed.toggle(key)}
+                            className={`w-full flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-black/30 text-left ${isCollapsed ? '' : 'border-b border-white/5'}`}
+                            onClick={() => collapsed.toggle(group.key)}
                             aria-expanded={!isCollapsed}
                         >
-                            <span className="min-w-[12rem]">
-                                <span className="block text-lg font-bold text-white">
-                                    {destination.planetName} <span className="text-sm font-normal text-eve-muted capitalize">{destination.planetType}</span>
-                                </span>
-                                <span className="block text-xs text-eve-muted">{destination.characterName}</span>
-                            </span>
-                            <span className="flex flex-wrap gap-1 flex-grow">
-                                {destination.products.map((product) => (
-                                    <span key={product.typeId} className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
-                                        P{product.tier} {product.name}
-                                    </span>
-                                ))}
-                            </span>
+                            <span className="text-lg font-bold text-white">{group.characterName}</span>
                             <span className="flex items-center gap-4 text-xs text-eve-muted">
-                                <span>{launchpadGroups.length} Launchpads · {destination.deliveries.length} Materialien</span>
+                                <span>{countLabel(group.destinations.length, 'Planet', 'Planeten')} · {countLabel(deliveryCount, 'Lieferung', 'Lieferungen')}</span>
                                 <span>{isCollapsed ? '▶' : '▼'}</span>
                             </span>
                         </button>
                         {!isCollapsed && (
-                            <div className="p-3 grid grid-cols-1 xl:grid-cols-2 gap-3">
-                                {launchpadGroups.map((group) => (
-                                    <LaunchpadTile
-                                        key={group.key}
-                                        title={launchpadTitle(group.labels, group.key)}
-                                        isSingleLaunchpad={group.labels.length === 1}
-                                        deliveries={group.deliveries}
+                            <div className="p-3 flex flex-col gap-3">
+                                {group.destinations.map((destination) => (
+                                    <DestinationPlanet
+                                        key={destinationKey(destination)}
+                                        destination={destination}
+                                        isCollapsed={collapsed.isCollapsed(destinationKey(destination))}
+                                        onToggle={() => collapsed.toggle(destinationKey(destination))}
                                         materialsByTypeId={materialsByTypeId}
                                         intervalHours={intervalHours}
                                         getTypeIconUrl={getTypeIconUrl}
+                                        unassignedLabel={unassignedLabel}
                                     />
                                 ))}
                             </div>
@@ -319,29 +347,73 @@ export function DestinationList({ destinations, materialsByTypeId, intervalHours
     );
 }
 
-// "Launchpad A + Launchpad B" becomes "Launchpads A + B"
-function launchpadTitle(labels: string[], fallback: string): string {
-    if (labels.length < 2 || !labels.every((label) => label.startsWith('Launchpad '))) {
-        return fallback;
-    }
-    return 'Launchpads ' + labels.map((label) => label.substring('Launchpad '.length)).join(' + ');
+interface DestinationPlanetProps {
+    destination: Destination;
+    isCollapsed: boolean;
+    onToggle: () => void;
+    materialsByTypeId: Record<number, Material>;
+    intervalHours: number;
+    getTypeIconUrl: (typeId: number) => string;
+    unassignedLabel?: string;
+}
+
+function DestinationPlanet({ destination, isCollapsed, onToggle, materialsByTypeId, intervalHours, getTypeIconUrl, unassignedLabel }: DestinationPlanetProps) {
+    const launchpadGroups = groupByLaunchpad(destination.deliveries, unassignedLabel);
+    return (
+        <div className="rounded-md border border-white/10 bg-black/20 overflow-hidden">
+            <button
+                type="button"
+                className={`w-full flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-2.5 text-left hover:bg-white/[0.02] ${isCollapsed ? '' : 'border-b border-white/5'}`}
+                onClick={onToggle}
+                aria-expanded={!isCollapsed}
+            >
+                <span className="min-w-[12rem] font-bold text-white">
+                    {destination.planetName} <span className="text-sm font-normal text-eve-muted capitalize">{destination.planetType}</span>
+                </span>
+                <span className="flex flex-wrap gap-1 flex-grow">
+                    {destination.products.map((product) => (
+                        <span key={product.typeId} className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                            P{product.tier} {product.name}
+                        </span>
+                    ))}
+                </span>
+                <span className="flex items-center gap-4 text-xs text-eve-muted">
+                    <span>{countLabel(launchpadGroups.length, 'Launchpad', 'Launchpads')} · {countLabel(destination.deliveries.length, 'Material', 'Materialien')}</span>
+                    <span>{isCollapsed ? '▶' : '▼'}</span>
+                </span>
+            </button>
+            {!isCollapsed && (
+                <div className="p-3 flex flex-col gap-3">
+                    {launchpadGroups.map((group) => (
+                        <LaunchpadTile
+                            key={group.label}
+                            title={group.label}
+                            deliveries={group.deliveries}
+                            materialsByTypeId={materialsByTypeId}
+                            intervalHours={intervalHours}
+                            getTypeIconUrl={getTypeIconUrl}
+                        />
+                    ))}
+                </div>
+            )}
+        </div>
+    );
 }
 
 interface LaunchpadTileProps {
     title: string;
-    isSingleLaunchpad: boolean;
-    deliveries: Delivery[];
+    deliveries: LaunchpadDelivery[];
     materialsByTypeId: Record<number, Material>;
     intervalHours: number;
     getTypeIconUrl: (typeId: number) => string;
 }
 
-function LaunchpadTile({ title, isSingleLaunchpad, deliveries, materialsByTypeId, intervalHours, getTypeIconUrl }: LaunchpadTileProps) {
+function LaunchpadTile({ title, deliveries, materialsByTypeId, intervalHours, getTypeIconUrl }: LaunchpadTileProps) {
     let volume = 0;
     for (const delivery of deliveries) {
         volume += Math.round(delivery.perHour * intervalHours) * delivery.volume;
     }
-    const exceedsCapacity = isSingleLaunchpad && volume > LAUNCHPAD_CAPACITY;
+    const exceedsCapacity = title.startsWith('Launchpad ') && volume > LAUNCHPAD_CAPACITY;
 
     return (
         <div className="rounded-md border border-white/10 bg-black/20 overflow-hidden min-w-0">
@@ -377,6 +449,11 @@ function LaunchpadTile({ title, isSingleLaunchpad, deliveries, materialsByTypeId
                                         <img src={getTypeIconUrl(delivery.typeId)} alt="" className="w-5 h-5 rounded shrink-0" loading="lazy" />
                                         <span className="text-slate-200 truncate" title={delivery.name}>{delivery.name}</span>
                                         <span className="text-[10px] text-eve-muted shrink-0">P{delivery.tier}</span>
+                                        {delivery.sharedWith.length > 0 && (
+                                            <span className="text-[10px] text-amber-300/80 shrink-0" title={`Menge geteilt mit ${delivery.sharedWith.join(', ')}`}>
+                                                geteilt
+                                            </span>
+                                        )}
                                     </span>
                                 </td>
                                 <td className="px-1 py-1.5 text-right font-mono text-slate-300">{formatRate(delivery.perHour, 24)}</td>
@@ -470,7 +547,12 @@ interface MaterialTierTileProps {
 function MaterialTierTile({ tier, isCollapsed, onToggle, materials, flowNodesByTypeId, getTypeIconUrl }: MaterialTierTileProps) {
     let shortCount = 0;
     let surplusCount = 0;
+    let bottleneckCount = 0;
     for (const material of materials) {
+        const flowNode = flowNodesByTypeId[material.typeId];
+        if (flowNode && capacityShortfallPerHour(flowNode) > 0) {
+            bottleneckCount++;
+        }
         if (material.balancePerHour < -0.001) {
             shortCount++;
         } else if (material.balancePerHour > 0.001) {
@@ -491,7 +573,8 @@ function MaterialTierTile({ tier, isCollapsed, onToggle, materials, flowNodesByT
                 </span>
                 <span className="flex items-center gap-2 text-xs">
                     <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-eve-muted">{materials.length} Materialien</span>
-                    {shortCount > 0 && <span className="px-2 py-0.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-300">{shortCount} mit Defizit</span>}
+                    {shortCount > 0 && <span className="px-2 py-0.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-300">{shortCount} aus Lager</span>}
+                    {bottleneckCount > 0 && <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300">{bottleneckCount} Engpässe</span>}
                     {surplusCount > 0 && <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">{surplusCount} mit Überschuss</span>}
                     <span className="ml-2 text-eve-muted">{isCollapsed ? '▶' : '▼'}</span>
                 </span>
@@ -499,16 +582,16 @@ function MaterialTierTile({ tier, isCollapsed, onToggle, materials, flowNodesByT
             {!isCollapsed && <div className="overflow-x-auto">
                 <table className="w-full text-sm min-w-[900px] table-fixed">
                     <colgroup>
-                        <col className="w-[13rem]" />
+                        <col className="w-[15rem]" />
                         <col />
                         <col />
-                        <col className="w-[5.5rem]" />
+                        <col className="w-[7rem]" />
                         <col className="w-[6.5rem]" />
                         <col className="w-[6.5rem]" />
                     </colgroup>
                     <thead>
                         <tr className="text-[11px] text-eve-muted uppercase tracking-wider">
-                            <th className="text-left font-normal px-4 py-2" title="Zähler: Planeten und Fabriken, die das Material insgesamt herstellen, auch zur eigenen Weiterverarbeitung">Material</th>
+                            <th className="text-left font-normal px-4 py-2" title="Zähler: Planeten und Fabriken, die das Material insgesamt herstellen, auch zur eigenen Weiterverarbeitung, und deren Auslastung">Material</th>
                             <th className="text-left font-normal px-2 py-2" title="Planeten, die mehr herstellen, als sie selbst verarbeiten">Überschuss von</th>
                             <th className="text-left font-normal px-2 py-2" title="Planeten, die das Material von außen brauchen">Bedarf auf</th>
                             <th className="text-right font-normal px-2 py-2">Bilanz/Tag</th>
@@ -521,6 +604,7 @@ function MaterialTierTile({ tier, isCollapsed, onToggle, materials, flowNodesByT
                             const balancePerDay = material.balancePerHour * 24;
                             const daysCovered = balancePerDay < 0 ? material.stock / -balancePerDay : null;
                             const flowNode = flowNodesByTypeId[material.typeId];
+                            const shortfallPerHour = flowNode ? capacityShortfallPerHour(flowNode) : 0;
                             return (
                                 <tr key={material.typeId} className="border-t border-white/10 align-top hover:bg-white/[0.02]">
                                     <td className="px-4 py-2.5">
@@ -529,7 +613,7 @@ function MaterialTierTile({ tier, isCollapsed, onToggle, materials, flowNodesByT
                                             <span className="min-w-0">
                                                 <span className="block text-slate-200 truncate">{material.name}</span>
                                                 <span className="block text-[11px] text-eve-muted">
-                                                    {flowNode ? `${flowNode.planets} Planeten · ${flowNode.factories} Fabriken` : 'wird nicht hergestellt'}
+                                                    {flowNode && flowNode.planets > 0 ? `${flowNode.planets} Planeten · ${flowNode.factories} Fabriken · ${utilizationPercent(flowNode)} %` : 'wird nicht hergestellt'}
                                                 </span>
                                             </span>
                                         </span>
@@ -542,6 +626,11 @@ function MaterialTierTile({ tier, isCollapsed, onToggle, materials, flowNodesByT
                                     </td>
                                     <td className={`px-2 py-2.5 text-right font-mono ${balancePerDay < -0.01 ? 'text-rose-300' : 'text-emerald-300'}`}>
                                         {balancePerDay > 0.01 ? '+' : ''}{formatThousands(Math.round(balancePerDay))}
+                                        {shortfallPerHour > 0 && (
+                                            <span className="block text-[11px] text-amber-300 whitespace-nowrap" title="Fehlt den Verbrauchern zur vollen Auslastung">
+                                                Engpass -{formatThousands(Math.round(shortfallPerHour * 24))}
+                                            </span>
+                                        )}
                                     </td>
                                     <td className="px-2 py-2.5 text-right font-mono text-slate-300">{formatThousands(material.stock)}</td>
                                     <td className={`px-4 py-2.5 text-right font-mono whitespace-nowrap ${daysCovered !== null && daysCovered < 14 ? 'text-amber-300' : 'text-eve-muted'}`}>
