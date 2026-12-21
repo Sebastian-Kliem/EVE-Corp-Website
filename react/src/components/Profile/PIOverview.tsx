@@ -3,6 +3,7 @@ import PIRouteVisualizer from './PIRouteVisualizer';
 import PIStockOverview from './PIStockOverview';
 import PILogisticsOverview from './PILogisticsOverview';
 import PIPlanner from './PIPlanner';
+import PIRelations from './PIRelations';
 
 interface CharacterListItem {
     id: number;
@@ -497,8 +498,8 @@ function UnassignedPocoRow({
     );
 }
 
-type PiView = 'planets' | 'stock' | 'logistics' | 'planner';
-const PI_VIEWS: PiView[] = ['planets', 'stock', 'logistics', 'planner'];
+type PiView = 'planets' | 'stock' | 'logistics' | 'planner' | 'relations';
+const PI_VIEWS: PiView[] = ['planets', 'stock', 'logistics', 'planner', 'relations'];
 const VIEW_STORAGE_KEY = 'pi_overview_view';
 
 function readStoredView(): PiView {
@@ -723,7 +724,7 @@ export default function PIOverview({
 
 
             <div className="flex gap-2 mb-6 border-b border-eve-border">
-                {([['planets', 'Planeten'], ['logistics', 'Logistik'], ['planner', 'Planung'], ['stock', 'Lagerbestand']] as [PiView, string][]).map(([view, label]) => (
+                {([['planets', 'Planeten'], ['logistics', 'Logistik'], ['planner', 'Planung'], ['relations', 'Rezepte'], ['stock', 'Lagerbestand']] as [PiView, string][]).map(([view, label]) => (
                     <button
                         key={view}
                         type="button"
@@ -744,6 +745,8 @@ export default function PIOverview({
             {activeView === 'logistics' && (
                 <PILogisticsOverview logisticsUrl={logisticsUrl} getTypeIconUrl={getTypeIconUrl} />
             )}
+
+            {activeView === 'relations' && <PIRelations catalogUrl={`${plansUrl}/catalog`} getTypeIconUrl={getTypeIconUrl} />}
 
             {activeView === 'planner' && (
                 <PIPlanner charactersList={charactersList} plansUrl={plansUrl} stockUrl={stockUrl} getTypeIconUrl={getTypeIconUrl} />
