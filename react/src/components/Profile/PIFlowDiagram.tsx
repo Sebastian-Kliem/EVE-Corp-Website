@@ -7,6 +7,8 @@ export interface FlowNode {
     tier: number;
     producedPerHour: number;
     consumedPerHour: number;
+    producedAtCapacityPerHour: number;
+    consumedAtCapacityPerHour: number;
     stock: number;
     planets: number;
     factories: number;
@@ -36,15 +38,47 @@ const COLUMN_GAP = 90;
 const HEADER_HEIGHT = 28;
 const MAX_EDGE_WIDTH = 7;
 
-// Status colors: short supply, end product (not used further), balanced or surplus
+// Share of the producing factories' capacity that is actually used
+export function utilizationPercent(node: FlowNode): number | null {
+    return node.producedAtCapacityPerHour > 0 ? Math.round(100 * node.producedPerHour / node.producedAtCapacityPerHour) : null;
+}
+
+// What consumers would need on top to run at full capacity, only when this material is what holds them back
+export function capacityShortfallPerHour(node: FlowNode): number {
+    // Not produced at all: taken from stock, never the limit
+    if (node.producedPerHour <= 0) {
+        return 0;
+    }
+    const hasSurplus = node.producedPerHour - node.consumedPerHour > node.consumedPerHour * 0.01;
+    const shortfall = node.consumedAtCapacityPerHour - node.consumedPerHour;
+    return !hasSurplus && shortfall > node.consumedAtCapacityPerHour * 0.01 ? shortfall : 0;
+}
+
+// Status colors: taken from stock, bottleneck, end product (not used further), balanced or surplus
 function nodeColor(node: FlowNode): string {
     if (node.producedPerHour + 0.001 < node.consumedPerHour) {
         return '#fb7185';
+    }
+    if (capacityShortfallPerHour(node) > 0) {
+        return '#fbbf24';
     }
     if (node.consumedPerHour === 0) {
         return '#38bdf8';
     }
     return '#34d399';
+}
+
+function nodeTooltip(node: FlowNode): string {
+    const lines = [`Lager: ${formatThousands(node.stock)}`];
+    const utilization = utilizationPercent(node);
+    if (utilization !== null) {
+        lines.push(`Fabriken ausgelastet zu ${utilization} %`);
+    }
+    const shortfall = capacityShortfallPerHour(node);
+    if (shortfall > 0) {
+        lines.push(`Engpass: für volle Auslastung der Verbraucher fehlen ${perDay(shortfall)} pro Tag`);
+    }
+    return lines.join('\n');
 }
 
 function perDay(perHour: number): string {
@@ -134,7 +168,8 @@ export default function PIFlowDiagram({ nodes, edges, getTypeIconUrl }: PIFlowDi
     return (
         <div className="bg-eve-card border border-eve-border rounded-lg p-4 overflow-x-auto">
             <div className="flex flex-wrap gap-4 text-[11px] text-eve-muted mb-3">
-                <span><span className="inline-block w-2.5 h-2.5 rounded-sm mr-1 align-middle" style={{ background: '#fb7185' }}></span>Verbrauch höher als Produktion</span>
+                <span><span className="inline-block w-2.5 h-2.5 rounded-sm mr-1 align-middle" style={{ background: '#fb7185' }}></span>aus Lager oder Zukauf (nicht hergestellt)</span>
+                <span><span className="inline-block w-2.5 h-2.5 rounded-sm mr-1 align-middle" style={{ background: '#fbbf24' }}></span>Engpass, Verbraucher nicht voll ausgelastet</span>
                 <span><span className="inline-block w-2.5 h-2.5 rounded-sm mr-1 align-middle" style={{ background: '#34d399' }}></span>gedeckt</span>
                 <span><span className="inline-block w-2.5 h-2.5 rounded-sm mr-1 align-middle" style={{ background: '#38bdf8' }}></span>Endprodukt</span>
                 <span>Linienstärke = Menge pro Stunde (relativ je Stufe)</span>
@@ -178,7 +213,7 @@ export default function PIFlowDiagram({ nodes, edges, getTypeIconUrl }: PIFlowDi
                             style={{ opacity: hoveredTypeId === null || hoveredTypeId === node.typeId || edges.some((edge) => isConnected(edge) && (edge.fromTypeId === node.typeId || edge.toTypeId === node.typeId)) ? 1 : 0.35 }}
                             onMouseEnter={() => setHoveredTypeId(node.typeId)}
                             onMouseLeave={() => setHoveredTypeId(null)}
-                            title={`Lager: ${formatThousands(node.stock)}`}
+                            title={nodeTooltip(node)}
                         >
                             <span className="self-stretch w-1 shrink-0" style={{ background: nodeColor(node) }}></span>
                             <img src={getTypeIconUrl(node.typeId)} alt="" className="w-6 h-6 rounded shrink-0" loading="lazy" />
@@ -189,7 +224,7 @@ export default function PIFlowDiagram({ nodes, edges, getTypeIconUrl }: PIFlowDi
                                     <span className="text-rose-300">-{perDay(node.consumedPerHour)}</span> /Tag
                                 </span>
                                 <span className="block text-[10px] text-eve-muted">
-                                    {node.planets} Planeten · {node.factories} Fabriken
+                                    {node.planets} Planeten · {node.factories} Fabriken{utilizationPercent(node) !== null && ` · ${utilizationPercent(node)} %`}
                                 </span>
                             </span>
                         </div>

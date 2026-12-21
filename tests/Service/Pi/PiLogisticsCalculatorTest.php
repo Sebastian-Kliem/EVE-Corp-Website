@@ -94,6 +94,45 @@ class PiLogisticsCalculatorTest extends TestCase
         $this->assertSame(['Biocells'], array_column($result['materials'], 'name'));
     }
 
+    public function testFactoriesAreLimitedByExtractorOutput(): void
+    {
+        $planet = $this->_planet(1, 'Small Extractor', [
+            ['pin_id' => '5', 'category' => 'extractor', 'extractor_info' => ['product_type_id' => self::NOBLE_METALS, 'cycle_time' => 1800, 'qty_per_cycle' => 1500]],
+            $this->_factory('1', 1800, [[self::NOBLE_METALS, 3000]], [[self::PRECIOUS_METALS, 20]]),
+        ]);
+
+        $flow = (new PiLogisticsCalculator())->calculate([['characterId' => 1, 'characterName' => 'Alt', 'planets' => [$planet]]], self::COMMODITIES, [])['flow'];
+
+        $this->assertEqualsWithDelta(20.0, $flow['nodes'][0]['producedPerHour'], 0.001);
+        $this->assertEqualsWithDelta(40.0, $flow['nodes'][0]['producedAtCapacityPerHour'], 0.001);
+    }
+
+    public function testImportsAreSharedWhenOtherPlanetsProduceTooLittle(): void
+    {
+        $characters = $this->_characters();
+        $factoryPins = &$characters[1]['planets'][0]['pins'];
+        for ($index = 0; $index < 3; $index++) {
+            $factoryPins[] = $this->_factory('3' . $index, 3600, [[self::BIOFUELS, 40], [self::PRECIOUS_METALS, 40]], [[self::BIOCELLS, 5]]);
+        }
+        unset($factoryPins);
+
+        $result = (new PiLogisticsCalculator())->calculate($characters, self::COMMODITIES, []);
+
+        $nodesByName = [];
+        foreach ($result['flow']['nodes'] as $node) {
+            $nodesByName[$node['name']] = $node;
+        }
+
+        // 80 Precious Metals for four factories that could use 160
+        $this->assertEqualsWithDelta(80.0, $nodesByName['Precious Metals']['consumedPerHour'], 0.001);
+        $this->assertEqualsWithDelta(160.0, $nodesByName['Precious Metals']['consumedAtCapacityPerHour'], 0.001);
+        $this->assertEqualsWithDelta(10.0, $nodesByName['Biocells']['producedPerHour'], 0.001);
+
+        // Nobody produces Biofuels, it comes from stock for what the factories can run
+        $this->assertEqualsWithDelta(80.0, $nodesByName['Biofuels']['consumedPerHour'], 0.001);
+        $this->assertEqualsWithDelta(80.0, $result['destinations'][0]['deliveries'][1]['perHour'], 0.001);
+    }
+
     private function _characters(): array
     {
         $extractorPlanet = $this->_planet(1, 'Extractor Planet', [

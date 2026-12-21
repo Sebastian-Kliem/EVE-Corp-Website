@@ -6,12 +6,17 @@ namespace App\Service\Pi;
  * Derives the hauling plan between planets from synced PI layouts:
  * what each planet produces beyond its own use (export) and what its factories need from outside (import).
  * Raw resources (P0) are extracted and processed on the same planet and are not part of the plan.
+ * Factories only run as far as their inputs are supplied by extractors, other factories or other planets.
  */
 class PiLogisticsCalculator
 {
     private const SECONDS_PER_HOUR = 3600;
-    // Rates below this are rounding noise of the per-hour conversion
-    private const MIN_RATE_PER_HOUR = 0.01;
+    // Rates below this are rounding noise of the per-hour conversion and the supply limit
+    private const MIN_RATE_PER_HOUR = 0.05;
+    private const MAX_SUPPLY_ITERATIONS = 200;
+    private const SUPPLY_TOLERANCE = 0.000001;
+    // Keeps idle factories in the share calculation, so they can pick up again
+    private const MIN_UTILIZATION_WEIGHT = 0.001;
 
     /**
      * @param list<array{characterId: int, characterName: string, planets: list<array<string, mixed>>}> $characters
@@ -21,11 +26,22 @@ class PiLogisticsCalculator
      */
     public function calculate(array $characters, array $commoditiesByTypeId, array $stockByTypeId): array
     {
-        $planetFlows = [];
+        $planets = [];
         foreach ($characters as $character) {
             foreach ($character['planets'] as $planet) {
-                $planetFlows[] = $this->_buildPlanetFlow($character, $planet, $commoditiesByTypeId);
+                $planets[] = [
+                    'character' => $character,
+                    'planet' => $planet,
+                    'factories' => $this->_collectFactories($planet),
+                    'extraction' => $this->_collectExtraction($planet),
+                ];
             }
+        }
+        $this->_limitFactoriesBySupply($planets, $commoditiesByTypeId);
+
+        $planetFlows = [];
+        foreach ($planets as $planetEntry) {
+            $planetFlows[] = $this->_buildPlanetFlow($planetEntry, $commoditiesByTypeId);
         }
 
         return [
@@ -36,42 +52,203 @@ class PiLogisticsCalculator
     }
 
     /**
-     * Net rate per material of one planet plus the launchpads its imports are fed into.
+     * Factories of a planet with their full-capacity rates per hour.
      *
-     * @param array{characterId: int, characterName: string} $character
      * @param array<string, mixed> $planet
-     * @param array<int, array{name: string, tier: int, volume?: float}> $commoditiesByTypeId
-     * @return array<string, mixed>
+     * @return list<array{inputs: array<int, float>, outputs: array<int, float>, utilization: float}>
      */
-    private function _buildPlanetFlow(array $character, array $planet, array $commoditiesByTypeId): array
+    private function _collectFactories(array $planet): array
     {
-        $netRates = [];
-        $factoryCounts = [];
-        $producedRates = [];
-        $consumedRates = [];
-        $edgeRates = [];
+        $factories = [];
         foreach ($planet['pins'] ?? [] as $pin) {
             $factoryInfo = $pin['factory_info'] ?? null;
             if (!is_array($factoryInfo) || (int)($factoryInfo['cycle_time'] ?? 0) <= 0) {
                 continue;
             }
             $cyclesPerHour = self::SECONDS_PER_HOUR / (int)$factoryInfo['cycle_time'];
-            $outputTypeIds = [];
+            $factory = ['inputs' => [], 'outputs' => [], 'utilization' => 1.0];
             foreach ($factoryInfo['outputs'] ?? [] as $output) {
-                $typeId = (int)$output['type_id'];
-                $rate = (int)$output['quantity'] * $cyclesPerHour;
-                $netRates[$typeId] = ($netRates[$typeId] ?? 0) + $rate;
-                $producedRates[$typeId] = ($producedRates[$typeId] ?? 0) + $rate;
-                $factoryCounts[$typeId] = ($factoryCounts[$typeId] ?? 0) + 1;
-                $outputTypeIds[] = $typeId;
+                $factory['outputs'][(int)$output['type_id']] = ($factory['outputs'][(int)$output['type_id']] ?? 0) + (int)$output['quantity'] * $cyclesPerHour;
             }
             foreach ($factoryInfo['inputs'] ?? [] as $input) {
-                $typeId = (int)$input['type_id'];
-                $rate = (int)$input['quantity'] * $cyclesPerHour;
-                $netRates[$typeId] = ($netRates[$typeId] ?? 0) - $rate;
-                $consumedRates[$typeId] = ($consumedRates[$typeId] ?? 0) + $rate;
-                foreach ($outputTypeIds as $outputTypeId) {
-                    $edgeRates[$typeId][$outputTypeId] = ($edgeRates[$typeId][$outputTypeId] ?? 0) + $rate;
+                $factory['inputs'][(int)$input['type_id']] = ($factory['inputs'][(int)$input['type_id']] ?? 0) + (int)$input['quantity'] * $cyclesPerHour;
+            }
+            $factories[] = $factory;
+        }
+
+        return $factories;
+    }
+
+    /**
+     * Raw resource output of the planet's extractors per hour.
+     *
+     * @param array<string, mixed> $planet
+     * @return array<int, float>
+     */
+    private function _collectExtraction(array $planet): array
+    {
+        $extraction = [];
+        foreach ($planet['pins'] ?? [] as $pin) {
+            $extractorInfo = $pin['extractor_info'] ?? null;
+            if (!is_array($extractorInfo) || (int)($extractorInfo['cycle_time'] ?? 0) <= 0 || (int)($extractorInfo['product_type_id'] ?? 0) <= 0) {
+                continue;
+            }
+            $typeId = (int)$extractorInfo['product_type_id'];
+            $extraction[$typeId] = ($extraction[$typeId] ?? 0) + (int)($extractorInfo['qty_per_cycle'] ?? 0) * self::SECONDS_PER_HOUR / (int)$extractorInfo['cycle_time'];
+        }
+
+        return $extraction;
+    }
+
+    /**
+     * Lowers each factory's utilization until it only uses what is actually supplied.
+     * Inputs are shared among factories in proportion to their demand, imports among planets in proportion to their deficit.
+     *
+     * @param list<array<string, mixed>> $planets
+     * @param array<int, array{name: string, tier: int, volume?: float}> $commoditiesByTypeId
+     */
+    private function _limitFactoriesBySupply(array &$planets, array $commoditiesByTypeId): void
+    {
+        for ($iteration = 0; $iteration < self::MAX_SUPPLY_ITERATIONS; $iteration++) {
+            $balances = [];
+            foreach ($planets as $planetIndex => $planetEntry) {
+                $balances[$planetIndex] = $this->_planetBalance($planetEntry);
+            }
+            $importRatios = $this->_importRatios($balances, $commoditiesByTypeId);
+
+            $largestChange = 0.0;
+            foreach ($planets as $planetIndex => &$planetEntry) {
+                foreach ($planetEntry['factories'] as &$factory) {
+                    $weight = max($factory['utilization'], self::MIN_UTILIZATION_WEIGHT);
+                    $utilization = 1.0;
+                    foreach ($factory['inputs'] as $typeId => $fullRate) {
+                        $demand = $balances[$planetIndex]['demand'][$typeId];
+                        $supply = $this->_supply($balances[$planetIndex], $planetEntry['extraction'], $typeId, $importRatios, $commoditiesByTypeId);
+                        $utilization = min($utilization, $weight * $supply / $demand);
+                    }
+                    $largestChange = max($largestChange, abs($utilization - $factory['utilization']));
+                    $factory['utilization'] = $utilization;
+                }
+                unset($factory);
+            }
+            unset($planetEntry);
+
+            if ($largestChange < self::SUPPLY_TOLERANCE) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Production and weighted demand per material of one planet at the current utilization.
+     *
+     * @param array<string, mixed> $planetEntry
+     * @return array{produced: array<int, float>, demand: array<int, float>}
+     */
+    private function _planetBalance(array $planetEntry): array
+    {
+        $produced = $planetEntry['extraction'];
+        $demand = [];
+        foreach ($planetEntry['factories'] as $factory) {
+            foreach ($factory['outputs'] as $typeId => $fullRate) {
+                $produced[$typeId] = ($produced[$typeId] ?? 0) + $fullRate * $factory['utilization'];
+            }
+            $weight = max($factory['utilization'], self::MIN_UTILIZATION_WEIGHT);
+            foreach ($factory['inputs'] as $typeId => $fullRate) {
+                $demand[$typeId] = ($demand[$typeId] ?? 0) + $fullRate * $weight;
+            }
+        }
+
+        return ['produced' => $produced, 'demand' => $demand];
+    }
+
+    /**
+     * Share of each planet's deficit that other planets' surplus can cover.
+     * Materials nobody produces are assumed to come from stock or the market.
+     *
+     * @param list<array{produced: array<int, float>, demand: array<int, float>}> $balances
+     * @param array<int, array{name: string, tier: int, volume?: float}> $commoditiesByTypeId
+     * @return array<int, float>
+     */
+    private function _importRatios(array $balances, array $commoditiesByTypeId): array
+    {
+        $surpluses = [];
+        $deficits = [];
+        $totalProduced = [];
+        foreach ($balances as $balance) {
+            foreach ($balance['produced'] as $typeId => $rate) {
+                $totalProduced[$typeId] = ($totalProduced[$typeId] ?? 0) + $rate;
+                $surpluses[$typeId] = ($surpluses[$typeId] ?? 0) + max(0, $rate - ($balance['demand'][$typeId] ?? 0));
+            }
+            foreach ($balance['demand'] as $typeId => $rate) {
+                $deficits[$typeId] = ($deficits[$typeId] ?? 0) + max(0, $rate - ($balance['produced'][$typeId] ?? 0));
+            }
+        }
+
+        $ratios = [];
+        foreach ($deficits as $typeId => $deficit) {
+            if (($commoditiesByTypeId[$typeId]['tier'] ?? 0) === 0 || ($totalProduced[$typeId] ?? 0) <= 0 || $deficit <= 0) {
+                $ratios[$typeId] = 1.0;
+                continue;
+            }
+            $ratios[$typeId] = min(1.0, ($surpluses[$typeId] ?? 0) / $deficit);
+        }
+
+        return $ratios;
+    }
+
+    /**
+     * What a planet gets of one material: its own production plus the covered part of its deficit.
+     * P0 is not hauled, unless the planet does not extract it at all.
+     *
+     * @param array{produced: array<int, float>, demand: array<int, float>} $balance
+     * @param array<int, float> $extraction
+     * @param array<int, float> $importRatios
+     * @param array<int, array{name: string, tier: int, volume?: float}> $commoditiesByTypeId
+     */
+    private function _supply(array $balance, array $extraction, int $typeId, array $importRatios, array $commoditiesByTypeId): float
+    {
+        $produced = $balance['produced'][$typeId] ?? 0.0;
+        $demand = $balance['demand'][$typeId];
+        if (($commoditiesByTypeId[$typeId]['tier'] ?? 0) === 0) {
+            return isset($extraction[$typeId]) || $produced > 0 ? $produced : $demand;
+        }
+
+        return $produced + max(0, $demand - $produced) * ($importRatios[$typeId] ?? 1.0);
+    }
+
+    /**
+     * Net rate per material of one planet at the actual utilization plus the launchpads its imports are fed into.
+     *
+     * @param array<string, mixed> $planetEntry
+     * @param array<int, array{name: string, tier: int, volume?: float}> $commoditiesByTypeId
+     * @return array<string, mixed>
+     */
+    private function _buildPlanetFlow(array $planetEntry, array $commoditiesByTypeId): array
+    {
+        $character = $planetEntry['character'];
+        $planet = $planetEntry['planet'];
+        $netRates = [];
+        $factoryCounts = [];
+        $producedRates = [];
+        $consumedRates = [];
+        $capacityProducedRates = [];
+        $capacityConsumedRates = [];
+        $edgeRates = [];
+        foreach ($planetEntry['factories'] as $factory) {
+            $utilization = $factory['utilization'];
+            foreach ($factory['outputs'] as $typeId => $fullRate) {
+                $netRates[$typeId] = ($netRates[$typeId] ?? 0) + $fullRate * $utilization;
+                $producedRates[$typeId] = ($producedRates[$typeId] ?? 0) + $fullRate * $utilization;
+                $capacityProducedRates[$typeId] = ($capacityProducedRates[$typeId] ?? 0) + $fullRate;
+                $factoryCounts[$typeId] = ($factoryCounts[$typeId] ?? 0) + 1;
+            }
+            foreach ($factory['inputs'] as $typeId => $fullRate) {
+                $netRates[$typeId] = ($netRates[$typeId] ?? 0) - $fullRate * $utilization;
+                $consumedRates[$typeId] = ($consumedRates[$typeId] ?? 0) + $fullRate * $utilization;
+                $capacityConsumedRates[$typeId] = ($capacityConsumedRates[$typeId] ?? 0) + $fullRate;
+                foreach (array_keys($factory['outputs']) as $outputTypeId) {
+                    $edgeRates[$typeId][$outputTypeId] = ($edgeRates[$typeId][$outputTypeId] ?? 0) + $fullRate * $utilization;
                 }
             }
         }
@@ -100,6 +277,8 @@ class PiLogisticsCalculator
             'factoryCounts' => $factoryCounts,
             'producedRates' => $producedRates,
             'consumedRates' => $consumedRates,
+            'capacityProducedRates' => $capacityProducedRates,
+            'capacityConsumedRates' => $capacityConsumedRates,
             'edgeRates' => $edgeRates,
             'launchpadsByTypeId' => $this->_mapImportLaunchpads($planet),
         ];
@@ -219,6 +398,7 @@ class PiLogisticsCalculator
 
     /**
      * Total production and consumption per material including what is processed on the same planet,
+     * actual and at full capacity,
      * with edges from each input to the products it is used for. P0 is left out.
      *
      * @param list<array<string, mixed>> $planetFlows
@@ -237,6 +417,7 @@ class PiLogisticsCalculator
                 }
                 $this->_initFlowNode($nodes, $typeId, $commoditiesByTypeId, $stockByTypeId);
                 $nodes[$typeId]['producedPerHour'] += $rate;
+                $nodes[$typeId]['producedAtCapacityPerHour'] += $flow['capacityProducedRates'][$typeId];
                 $nodes[$typeId]['planets']++;
                 $nodes[$typeId]['factories'] += $flow['factoryCounts'][$typeId] ?? 0;
             }
@@ -246,6 +427,7 @@ class PiLogisticsCalculator
                 }
                 $this->_initFlowNode($nodes, $typeId, $commoditiesByTypeId, $stockByTypeId);
                 $nodes[$typeId]['consumedPerHour'] += $rate;
+                $nodes[$typeId]['consumedAtCapacityPerHour'] += $flow['capacityConsumedRates'][$typeId];
             }
             foreach ($flow['edgeRates'] as $fromTypeId => $targets) {
                 if (!$this->_isHauledTier($fromTypeId, $commoditiesByTypeId)) {
@@ -292,6 +474,8 @@ class PiLogisticsCalculator
             'tier' => $commoditiesByTypeId[$typeId]['tier'] ?? 0,
             'producedPerHour' => 0.0,
             'consumedPerHour' => 0.0,
+            'producedAtCapacityPerHour' => 0.0,
+            'consumedAtCapacityPerHour' => 0.0,
             'stock' => $stockByTypeId[$typeId] ?? 0,
             'planets' => 0,
             'factories' => 0,
