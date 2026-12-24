@@ -55,6 +55,14 @@ class EveKillmail
     #[ORM\Column(type: Types::JSON)]
     private array $data = [];
 
+    // ISK value of hull and items, fixed with the prices at sync time
+    #[ORM\Column(type: Types::FLOAT, nullable: true)]
+    private ?float $totalValue = null;
+
+    /** @var array<int, float>|null typeId => unit price used for the valuation */
+    #[ORM\Column(type: Types::JSON, nullable: true)]
+    private ?array $itemPrices = null;
+
     public function getId(): ?int
     {
         return $this->id;
@@ -192,6 +200,34 @@ class EveKillmail
         return $this;
     }
 
+    public function getTotalValue(): ?float
+    {
+        return $this->totalValue;
+    }
+
+    public function setTotalValue(?float $totalValue): static
+    {
+        $this->totalValue = $totalValue;
+        return $this;
+    }
+
+    /**
+     * @return array<int, float>|null
+     */
+    public function getItemPrices(): ?array
+    {
+        return $this->itemPrices;
+    }
+
+    /**
+     * @param array<int, float>|null $itemPrices
+     */
+    public function setItemPrices(?array $itemPrices): static
+    {
+        $this->itemPrices = $itemPrices;
+        return $this;
+    }
+
     public function __serialize(): array
     {
         return [
@@ -208,6 +244,8 @@ class EveKillmail
             'isLoss' => $this->isLoss,
             'isKill' => $this->isKill,
             'data' => $this->data,
+            'totalValue' => $this->totalValue,
+            'itemPrices' => $this->itemPrices,
         ];
     }
 
@@ -226,5 +264,7 @@ class EveKillmail
         $this->isLoss = $data['isLoss'] ?? false;
         $this->isKill = $data['isKill'] ?? false;
         $this->data = $data['data'] ?? [];
+        $this->totalValue = $data['totalValue'] ?? null;
+        $this->itemPrices = $data['itemPrices'] ?? null;
     }
 }

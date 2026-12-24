@@ -30,6 +30,10 @@ class PerformanceLedgerSnapshot
     #[ORM\Column(type: Types::DATETIME_IMMUTABLE)]
     private ?\DateTimeImmutable $calculatedAt = null;
 
+    // Days up to this date are frozen in performance_ledger_archive_entry
+    #[ORM\Column(type: Types::DATE_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $archivedUntil = null;
+
     public function getId(): ?int
     {
         return $this->id;
@@ -76,6 +80,17 @@ class PerformanceLedgerSnapshot
     public function setCalculatedAt(\DateTimeImmutable $calculatedAt): static
     {
         $this->calculatedAt = $calculatedAt;
+        return $this;
+    }
+
+    public function getArchivedUntil(): ?\DateTimeImmutable
+    {
+        return $this->archivedUntil;
+    }
+
+    public function setArchivedUntil(?\DateTimeImmutable $archivedUntil): static
+    {
+        $this->archivedUntil = $archivedUntil;
         return $this;
     }
 }

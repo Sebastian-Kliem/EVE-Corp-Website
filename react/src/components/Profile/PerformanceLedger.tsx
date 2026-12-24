@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { cleanItemSearch } from '../../utils/itemSearch';
 import { formatThousands, parseThousands } from '../../utils/numberFormat';
+import { CATEGORY_COLORS, CATEGORY_NAMES } from '../../utils/performanceCategories';
 
 interface CharacterListEntry {
     id: number;
@@ -51,28 +52,6 @@ interface PerformanceLedgerProps {
     };
     omegaAccountCount: number;
 }
-
-const CATEGORY_NAMES: Record<string, string> = {
-    gas: 'Gas-Ernte',
-    ore_ice: 'Erz & Eis',
-    blue_loot: 'Blue Loot (Sleeper)',
-    abyss_loot: 'Abyss-Loot',
-    hacking_salvage: 'Hacking & Salvaging',
-    wallet_rewards: 'Belohnungen & Bounties',
-    ship_losses: 'Schiffsverluste',
-    other: 'Sonstiges'
-};
-
-const CATEGORY_COLORS: Record<string, string> = {
-    gas: '#00f0ff',
-    ore_ice: '#ffaa00',
-    blue_loot: '#0066ff',
-    abyss_loot: '#ff0055',
-    hacking_salvage: '#a800ff',
-    wallet_rewards: '#00ff88',
-    ship_losses: '#f14668',
-    other: '#888888'
-};
 
 const OMEGA_COST_ISK = 2500000000; // 2.5 Billion ISK
 

@@ -6,6 +6,7 @@ use App\Entity\EveCharacter;
 use App\Entity\EveKillmail;
 use App\Service\Esi\EsiClient;
 use App\Service\PerformanceLedgerStore;
+use App\Service\Pvp\KillmailValuator;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
 
@@ -15,6 +16,7 @@ class UpdateCharacterKillmailsTask implements CronTaskInterface
         private readonly EntityManagerInterface $entityManager,
         private readonly EsiClient $esiClient,
         private readonly PerformanceLedgerStore $performanceLedgerStore,
+        private readonly KillmailValuator $killmailValuator,
         private readonly LoggerInterface $logger
     ) {}
 
@@ -52,6 +54,8 @@ class UpdateCharacterKillmailsTask implements CronTaskInterface
                 ));
             }
         }
+
+        $this->_valuateUnvaluedKillmails();
 
         $this->performanceLedgerStore->refreshUsers(array_keys($syncedUserIds));
         $this->logger->info('[Cron] Finished sync-killmails execution.');
@@ -158,6 +162,7 @@ class UpdateCharacterKillmailsTask implements CronTaskInterface
                 $killmail->setIsKill($isKill);
                 
                 $killmail->setData($details);
+                $this->killmailValuator->valuate($killmail);
 
                 $this->entityManager->persist($killmail);
                 $newKillmailsCount++;
@@ -182,6 +187,30 @@ class UpdateCharacterKillmailsTask implements CronTaskInterface
         }
 
         return $newLossesCount > 0;
+    }
+
+    /**
+     * Catches up killmails stored without a value (older rows or price outage at sync time).
+     */
+    private function _valuateUnvaluedKillmails(): void
+    {
+        /** @var EveKillmail[] $killmails */
+        $killmails = $this->entityManager->getRepository(EveKillmail::class)->findBy(['totalValue' => null]);
+        if (empty($killmails)) {
+            return;
+        }
+
+        $valuatedCount = 0;
+        foreach ($killmails as $killmail) {
+            if (!$this->killmailValuator->valuate($killmail)) {
+                $this->logger->warning('[Cron] No market prices available, killmail valuation postponed.');
+                break;
+            }
+            $valuatedCount++;
+        }
+        $this->entityManager->flush();
+
+        $this->logger->info(sprintf('[Cron] Valuated %d killmails without stored value.', $valuatedCount));
     }
 
     /**

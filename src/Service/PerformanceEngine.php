@@ -732,23 +732,28 @@ class PerformanceEngine
                 ];
                 $shipName = $shipMeta['name'];
                 
-                // Calculate loss value based on global prices for the ship hull and all equipped/carried items
-                $shipPrice = $globalPrices[$shipTypeId] ?? 0.0;
-                $itemsPrice = 0.0;
+                // Prefer the value fixed at sync time, fall back to current prices for the ship hull and all equipped/carried items
+                $storedValue = $km->getTotalValue();
+                if ($storedValue !== null) {
+                    $totalLoss = -1.0 * $storedValue;
+                } else {
+                    $shipPrice = $globalPrices[$shipTypeId] ?? 0.0;
+                    $itemsPrice = 0.0;
 
-                $kmData = $km->getData();
-                if (isset($kmData['victim']['items']) && is_array($kmData['victim']['items'])) {
-                    foreach ($kmData['victim']['items'] as $item) {
-                        if (isset($item['item_type_id'])) {
-                            $itemTid = (int)$item['item_type_id'];
-                            $qty = (int)($item['quantity_destroyed'] ?? 0) + (int)($item['quantity_dropped'] ?? 0);
-                            $price = $globalPrices[$itemTid] ?? 0.0;
-                            $itemsPrice += ($qty * $price);
+                    $kmData = $km->getData();
+                    if (isset($kmData['victim']['items']) && is_array($kmData['victim']['items'])) {
+                        foreach ($kmData['victim']['items'] as $item) {
+                            if (isset($item['item_type_id'])) {
+                                $itemTid = (int)$item['item_type_id'];
+                                $qty = (int)($item['quantity_destroyed'] ?? 0) + (int)($item['quantity_dropped'] ?? 0);
+                                $price = $globalPrices[$itemTid] ?? 0.0;
+                                $itemsPrice += ($qty * $price);
+                            }
                         }
                     }
-                }
 
-                $totalLoss = -1.0 * ($shipPrice + $itemsPrice);
+                    $totalLoss = -1.0 * ($shipPrice + $itemsPrice);
+                }
 
                 $dayData['summary']['byCategory']['ship_losses'] += $totalLoss;
                 $dayData['summary']['totalValue'] += $totalLoss;

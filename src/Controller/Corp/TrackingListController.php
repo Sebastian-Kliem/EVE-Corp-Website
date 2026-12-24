@@ -502,10 +502,11 @@ class TrackingListController extends AbstractController
             return new JsonResponse(['error' => 'Zugriff verweigert.'], Response::HTTP_FORBIDDEN);
         }
 
+        $changeDate = ($change->getLoggedAt() ?? new \DateTimeImmutable())->setTime(0, 0);
         $this->entityManager->remove($change);
         $this->entityManager->flush();
-        // Base data changed, so the stored ledger is recalculated right away
-        $performanceLedgerStore->refresh($this->_getCurrentUser());
+        // Base data changed, so the stored ledger is recalculated right away (archived days from the change date on as well)
+        $performanceLedgerStore->refresh($this->_getCurrentUser(), $changeDate);
 
         return new JsonResponse(['success' => true]);
     }
