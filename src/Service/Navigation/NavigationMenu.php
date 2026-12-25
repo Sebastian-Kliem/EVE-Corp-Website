@@ -152,7 +152,6 @@ class NavigationMenu
                     ['label' => 'Inventar', 'route' => 'app_dashboard_assets_overview'],
                     ['label' => 'Ertragsjournal', 'route' => 'app_dashboard_performance_ledger'],
                     ['label' => 'Jahresauswertung', 'route' => 'app_dashboard_year_report'],
-                    ['label' => 'PvP-Übersicht', 'route' => 'app_dashboard_pvp_overview'],
                     ['label' => 'Wallet-Journal', 'route' => 'app_dashboard_wallet_journal'],
                 ],
             ],

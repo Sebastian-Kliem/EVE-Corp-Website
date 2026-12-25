@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import BarChart, { BarSeries } from '../Chart/BarChart';
+import PieChart, { PieSlice } from '../Chart/PieChart';
 import StatTile from '../Chart/StatTile';
 import { formatIsk, formatIskShort, MONTH_LABELS } from '../../utils/iskFormat';
 import { CATEGORY_COLORS, CATEGORY_NAMES } from '../../utils/performanceCategories';
@@ -46,6 +47,14 @@ interface YearReportProps {
     imagePaths: { types: string };
 }
 
+type CategoryView = 'bars' | 'pie' | 'months';
+
+const CATEGORY_VIEWS: Array<{ key: CategoryView; label: string }> = [
+    { key: 'bars', label: 'Balken' },
+    { key: 'pie', label: 'Kuchen' },
+    { key: 'months', label: 'Pro Monat' },
+];
+
 const CATEGORY_ORDER = ['gas', 'ore_ice', 'blue_loot', 'abyss_loot', 'hacking_salvage', 'wallet_rewards', 'other', 'ship_losses'];
 
 export default function YearReport({ availableYears, currentYear, apiDataUrl, performanceUrl, imagePaths }: YearReportProps) {
@@ -53,6 +62,7 @@ export default function YearReport({ availableYears, currentYear, apiDataUrl, pe
     const [report, setReport] = useState<YearReportData | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [categoryView, setCategoryView] = useState<CategoryView>('bars');
 
     useEffect(() => {
         setIsLoading(true);
@@ -81,6 +91,21 @@ export default function YearReport({ availableYears, currentYear, apiDataUrl, pe
             }
         }
         return series;
+    }, [report]);
+
+    const pieSlices = useMemo<PieSlice[]>(() => {
+        if (!report) {
+            return [];
+        }
+        const slices: PieSlice[] = [];
+        for (const category of CATEGORY_ORDER) {
+            const value = report.byCategory[category] ?? 0;
+            if (value > 0) {
+                slices.push({ key: category, label: CATEGORY_NAMES[category] ?? category, color: CATEGORY_COLORS[category] ?? '#888888', value });
+            }
+        }
+        slices.sort((left, right) => right.value - left.value);
+        return slices;
     }, [report]);
 
     const bestMonth = useMemo(() => {
@@ -151,45 +176,48 @@ export default function YearReport({ availableYears, currentYear, apiDataUrl, pe
                     </div>
 
                     <div className="bg-eve-card border border-eve-border shadow-eve p-5 rounded-lg mb-6">
-                        <h3 className="text-sm font-semibold text-eve-muted mb-3">Erträge pro Monat nach Kategorie</h3>
-                        {chartSeries.length > 0
-                            ? <BarChart labels={MONTH_LABELS} series={chartSeries} mode="stacked" height={300} />
-                            : <p className="text-sm text-eve-muted">Keine Erträge in diesem Jahr.</p>}
-                    </div>
-
-                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 mb-6">
-                        <div className="bg-eve-card border border-eve-border shadow-eve p-5 rounded-lg">
-                            <h3 className="text-sm font-semibold text-eve-muted mb-4">Womit verdient</h3>
-                            <div className="space-y-3">
-                                {CATEGORY_ORDER.filter(category => (report.byCategory[category] ?? 0) !== 0).map(category => {
-                                    const value = report.byCategory[category] ?? 0;
-                                    const share = grossIncome > 0 ? (Math.abs(value) / grossIncome) * 100 : 0;
-                                    return (
-                                        <div key={category}>
-                                            <div className="flex justify-between text-xs mb-1">
-                                                <span className="text-white">{CATEGORY_NAMES[category]}</span>
-                                                <span className="font-mono" title={formatIsk(value)} style={{ color: value < 0 ? '#ff6b8b' : 'white' }}>
-                                                    {formatIskShort(value)} <span className="text-eve-muted">({share.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %)</span>
-                                                </span>
-                                            </div>
-                                            <div className="h-2 rounded bg-white/5 overflow-hidden">
-                                                <div className="h-full rounded" style={{ width: `${Math.min(share, 100)}%`, backgroundColor: CATEGORY_COLORS[category] }}></div>
-                                            </div>
-                                        </div>
-                                    );
-                                })}
+                        <div className="flex flex-wrap gap-3 items-center justify-between mb-4">
+                            <h3 className="text-sm font-semibold text-eve-muted">Erträge {report.year} nach Kategorie</h3>
+                            <div className="flex rounded border border-eve-border overflow-hidden text-xs">
+                                {CATEGORY_VIEWS.map(view => (
+                                    <button
+                                        key={view.key}
+                                        type="button"
+                                        onClick={() => setCategoryView(view.key)}
+                                        className={`px-3 py-1.5 transition-colors ${categoryView === view.key ? 'bg-eve-primary/20 text-white' : 'text-eve-muted hover:text-white'}`}
+                                    >
+                                        {view.label}
+                                    </button>
+                                ))}
                             </div>
-                            <p className="text-[11px] text-eve-muted mt-3">Anteile bezogen auf die Brutto-Erträge; Verluste im Verhältnis dazu.</p>
                         </div>
 
-                        <div className="bg-eve-card border border-eve-border shadow-eve p-5 rounded-lg">
-                            <h3 className="text-sm font-semibold text-eve-muted mb-4">Nach Charakter</h3>
-                            <div className="space-y-3">
-                                {report.characters.map(character => (
-                                    <CharacterBar key={character.name} character={character} maxTotal={report.characters[0]?.total ?? 0} />
-                                ))}
-                                {report.characters.length === 0 && <p className="text-sm text-eve-muted">Keine Daten.</p>}
-                            </div>
+                        {categoryView === 'bars' && <CategoryBars report={report} grossIncome={grossIncome} />}
+                        {categoryView === 'pie' && (
+                            pieSlices.length > 0
+                                ? <PieChart slices={pieSlices} centerLabel="Brutto-Erträge" />
+                                : <p className="text-sm text-eve-muted">Keine Erträge in diesem Jahr.</p>
+                        )}
+                        {categoryView === 'months' && (
+                            chartSeries.length > 0
+                                ? <BarChart labels={MONTH_LABELS} series={chartSeries} mode="stacked" height={300} />
+                                : <p className="text-sm text-eve-muted">Keine Erträge in diesem Jahr.</p>
+                        )}
+
+                        <div className="flex flex-wrap gap-x-6 gap-y-1 border-t border-eve-border mt-4 pt-3 text-xs">
+                            <span className="text-eve-muted">Brutto-Erträge: <span className="font-mono text-white" title={formatIsk(grossIncome)}>{formatIskShort(grossIncome)}</span></span>
+                            <span className="text-eve-muted">Schiffsverluste: <span className="font-mono" style={{ color: '#ff6b8b' }} title={formatIsk(report.byCategory.ship_losses ?? 0)}>{formatIskShort(report.byCategory.ship_losses ?? 0)}</span></span>
+                            <span className="text-eve-muted">Netto: <span className="font-mono font-bold" style={{ color: report.total >= 0 ? '#00ffaa' : '#ff6b8b' }} title={formatIsk(report.total)}>{formatIskShort(report.total)}</span></span>
+                        </div>
+                    </div>
+
+                    <div className="bg-eve-card border border-eve-border shadow-eve p-5 rounded-lg mb-6">
+                        <h3 className="text-sm font-semibold text-eve-muted mb-4">Nach Charakter</h3>
+                        <div className="space-y-3">
+                            {report.characters.map(character => (
+                                <CharacterBar key={character.name} character={character} maxTotal={report.characters[0]?.total ?? 0} />
+                            ))}
+                            {report.characters.length === 0 && <p className="text-sm text-eve-muted">Keine Daten.</p>}
                         </div>
                     </div>
 
@@ -235,6 +263,49 @@ export default function YearReport({ availableYears, currentYear, apiDataUrl, pe
                     </div>
                 </>
             )}
+        </div>
+    );
+}
+
+function CategoryBars({ report, grossIncome }: { report: YearReportData; grossIncome: number }) {
+    const categories: string[] = [];
+    for (const category of CATEGORY_ORDER) {
+        if ((report.byCategory[category] ?? 0) !== 0) {
+            categories.push(category);
+        }
+    }
+    // Income sorted by value, ship losses always last
+    categories.sort((left, right) => {
+        if (left === 'ship_losses' || right === 'ship_losses') {
+            return left === 'ship_losses' ? 1 : -1;
+        }
+        return (report.byCategory[right] ?? 0) - (report.byCategory[left] ?? 0);
+    });
+
+    if (categories.length === 0) {
+        return <p className="text-sm text-eve-muted">Keine Erträge in diesem Jahr.</p>;
+    }
+
+    return (
+        <div className="space-y-3">
+            {categories.map(category => {
+                const value = report.byCategory[category] ?? 0;
+                const share = grossIncome > 0 ? (Math.abs(value) / grossIncome) * 100 : 0;
+                return (
+                    <div key={category}>
+                        <div className="flex justify-between text-xs mb-1">
+                            <span className="text-white">{CATEGORY_NAMES[category] ?? category}</span>
+                            <span className="font-mono" title={formatIsk(value)} style={{ color: value < 0 ? '#ff6b8b' : 'white' }}>
+                                {formatIskShort(value)} <span className="text-eve-muted">({share.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %)</span>
+                            </span>
+                        </div>
+                        <div className="h-2.5 rounded bg-white/5 overflow-hidden">
+                            <div className="h-full rounded" style={{ width: `${Math.min(share, 100)}%`, backgroundColor: CATEGORY_COLORS[category] ?? '#888888' }}></div>
+                        </div>
+                    </div>
+                );
+            })}
+            <p className="text-[11px] text-eve-muted">Anteile bezogen auf die Brutto-Erträge; Verluste im Verhältnis dazu.</p>
         </div>
     );
 }

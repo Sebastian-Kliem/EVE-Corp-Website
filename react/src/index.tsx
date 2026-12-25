@@ -23,7 +23,6 @@ import WormholeSites from './components/Wormhole/WormholeSites';
 import FittingLibrary from './components/Fitting/FittingLibrary';
 import FleetCompositions from './components/Fitting/FleetCompositions';
 import StationFees from './components/StationFee/StationFees';
-import PvpOverview from './components/Pvp/PvpOverview';
 import YearReport from './components/Profile/YearReport';
 
 // Object to register your React components so they can be selected in Twig
@@ -51,7 +50,6 @@ const components: Record<string, React.ComponentType<any>> = {
     FittingLibrary,
     FleetCompositions,
     StationFees,
-    PvpOverview,
     YearReport,
 };
 
