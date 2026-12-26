@@ -6,7 +6,7 @@ namespace App\Service\Pi;
  * Derives the hauling plan between planets from synced PI layouts:
  * what each planet produces beyond its own use (export) and what its factories need from outside (import).
  * Raw resources (P0) are extracted and processed on the same planet and are not part of the plan.
- * Factories only run as far as their inputs are supplied by extractors, other factories or other planets.
+ * Factories only run as far as extractors and local factories supply them; materials fed in through a launchpad are hauled in full.
  */
 class PiLogisticsCalculator
 {
@@ -22,18 +22,21 @@ class PiLogisticsCalculator
      * @param list<array{characterId: int, characterName: string, planets: list<array<string, mixed>>}> $characters
      * @param array<int, array{name: string, tier: int, volume?: float}> $commoditiesByTypeId
      * @param array<int, int> $stockByTypeId stored quantity per type
+     * @param bool $importsNeedLaunchpad synced layouts only import what a launchpad feeds to factories, plans import anything
      * @return array{materials: list<array<string, mixed>>, destinations: list<array<string, mixed>>, flow: array{nodes: list<array<string, mixed>>, edges: list<array{fromTypeId: int, toTypeId: int, perHour: float}>}}
      */
-    public function calculate(array $characters, array $commoditiesByTypeId, array $stockByTypeId): array
+    public function calculate(array $characters, array $commoditiesByTypeId, array $stockByTypeId, bool $importsNeedLaunchpad = false): array
     {
         $planets = [];
         foreach ($characters as $character) {
             foreach ($character['planets'] as $planet) {
+                $factories = $this->_collectFactories($planet);
                 $planets[] = [
                     'character' => $character,
                     'planet' => $planet,
-                    'factories' => $this->_collectFactories($planet),
+                    'factories' => $factories,
                     'extraction' => $this->_collectExtraction($planet),
+                    'importableTypeIds' => $importsNeedLaunchpad ? $this->_collectImportableTypeIds($planet, $factories) : null,
                 ];
             }
         }
@@ -101,8 +104,36 @@ class PiLogisticsCalculator
     }
 
     /**
+     * Materials that a launchpad hands to factories and the planet does not make itself, keyed by type.
+     * Own products routed through a launchpad are a planet-internal chain, not a delivery.
+     *
+     * @param array<string, mixed> $planet
+     * @param list<array{inputs: array<int, float>, outputs: array<int, float>, utilization: float}> $factories
+     * @return array<int, true>
+     */
+    private function _collectImportableTypeIds(array $planet, array $factories): array
+    {
+        $typeIds = [];
+        foreach ($planet['pins'] ?? [] as $pin) {
+            if (($pin['category'] ?? '') !== 'launchpad') {
+                continue;
+            }
+            foreach ($pin['supplied_inputs'] ?? [] as $suppliedInput) {
+                $typeIds[(int)$suppliedInput['material_id']] = true;
+            }
+        }
+        foreach ($factories as $factory) {
+            foreach (array_keys($factory['outputs']) as $outputTypeId) {
+                unset($typeIds[$outputTypeId]);
+            }
+        }
+
+        return $typeIds;
+    }
+
+    /**
      * Lowers each factory's utilization until it only uses what is actually supplied.
-     * Inputs are shared among factories in proportion to their demand, imports among planets in proportion to their deficit.
+     * Local inputs are shared among factories in proportion to their demand, imported ones are delivered in full.
      *
      * @param list<array<string, mixed>> $planets
      * @param array<int, array{name: string, tier: int, volume?: float}> $commoditiesByTypeId
@@ -114,7 +145,6 @@ class PiLogisticsCalculator
             foreach ($planets as $planetIndex => $planetEntry) {
                 $balances[$planetIndex] = $this->_planetBalance($planetEntry);
             }
-            $importRatios = $this->_importRatios($balances, $commoditiesByTypeId);
 
             $largestChange = 0.0;
             foreach ($planets as $planetIndex => &$planetEntry) {
@@ -123,7 +153,7 @@ class PiLogisticsCalculator
                     $utilization = 1.0;
                     foreach ($factory['inputs'] as $typeId => $fullRate) {
                         $demand = $balances[$planetIndex]['demand'][$typeId];
-                        $supply = $this->_supply($balances[$planetIndex], $planetEntry['extraction'], $typeId, $importRatios, $commoditiesByTypeId);
+                        $supply = $this->_supply($balances[$planetIndex], $planetEntry, $typeId, $commoditiesByTypeId);
                         $utilization = min($utilization, $weight * $supply / $demand);
                     }
                     $largestChange = max($largestChange, abs($utilization - $factory['utilization']));
@@ -163,58 +193,30 @@ class PiLogisticsCalculator
     }
 
     /**
-     * Share of each planet's deficit that other planets' surplus can cover.
-     * Materials nobody produces are assumed to come from stock or the market.
-     *
-     * @param list<array{produced: array<int, float>, demand: array<int, float>}> $balances
-     * @param array<int, array{name: string, tier: int, volume?: float}> $commoditiesByTypeId
-     * @return array<int, float>
-     */
-    private function _importRatios(array $balances, array $commoditiesByTypeId): array
-    {
-        $surpluses = [];
-        $deficits = [];
-        $totalProduced = [];
-        foreach ($balances as $balance) {
-            foreach ($balance['produced'] as $typeId => $rate) {
-                $totalProduced[$typeId] = ($totalProduced[$typeId] ?? 0) + $rate;
-                $surpluses[$typeId] = ($surpluses[$typeId] ?? 0) + max(0, $rate - ($balance['demand'][$typeId] ?? 0));
-            }
-            foreach ($balance['demand'] as $typeId => $rate) {
-                $deficits[$typeId] = ($deficits[$typeId] ?? 0) + max(0, $rate - ($balance['produced'][$typeId] ?? 0));
-            }
-        }
-
-        $ratios = [];
-        foreach ($deficits as $typeId => $deficit) {
-            if (($commoditiesByTypeId[$typeId]['tier'] ?? 0) === 0 || ($totalProduced[$typeId] ?? 0) <= 0 || $deficit <= 0) {
-                $ratios[$typeId] = 1.0;
-                continue;
-            }
-            $ratios[$typeId] = min(1.0, ($surpluses[$typeId] ?? 0) / $deficit);
-        }
-
-        return $ratios;
-    }
-
-    /**
-     * What a planet gets of one material: its own production plus the covered part of its deficit.
+     * What a planet gets of one material: its own production, or all it needs when the material is hauled in.
      * P0 is not hauled, unless the planet does not extract it at all.
      *
      * @param array{produced: array<int, float>, demand: array<int, float>} $balance
-     * @param array<int, float> $extraction
-     * @param array<int, float> $importRatios
+     * @param array<string, mixed> $planetEntry
      * @param array<int, array{name: string, tier: int, volume?: float}> $commoditiesByTypeId
      */
-    private function _supply(array $balance, array $extraction, int $typeId, array $importRatios, array $commoditiesByTypeId): float
+    private function _supply(array $balance, array $planetEntry, int $typeId, array $commoditiesByTypeId): float
     {
         $produced = $balance['produced'][$typeId] ?? 0.0;
         $demand = $balance['demand'][$typeId];
         if (($commoditiesByTypeId[$typeId]['tier'] ?? 0) === 0) {
-            return isset($extraction[$typeId]) || $produced > 0 ? $produced : $demand;
+            return isset($planetEntry['extraction'][$typeId]) || $produced > 0 ? $produced : $demand;
         }
 
-        return $produced + max(0, $demand - $produced) * ($importRatios[$typeId] ?? 1.0);
+        return $this->_canImport($planetEntry, $typeId) ? max($produced, $demand) : $produced;
+    }
+
+    /**
+     * @param array<string, mixed> $planetEntry
+     */
+    private function _canImport(array $planetEntry, int $typeId): bool
+    {
+        return $planetEntry['importableTypeIds'] === null || isset($planetEntry['importableTypeIds'][$typeId]);
     }
 
     /**
@@ -261,7 +263,7 @@ class PiLogisticsCalculator
             }
             if ($rate > self::MIN_RATE_PER_HOUR) {
                 $exports[$typeId] = $rate;
-            } elseif ($rate < -self::MIN_RATE_PER_HOUR) {
+            } elseif ($rate < -self::MIN_RATE_PER_HOUR && $this->_canImport($planetEntry, $typeId)) {
                 $imports[$typeId] = -$rate;
             }
         }
@@ -285,7 +287,7 @@ class PiLogisticsCalculator
     }
 
     /**
-     * Launchpads and storages that feed factories, keyed by the material they hand out.
+     * Launchpads that feed factories, keyed by the material they hand out. Storages only buffer on the planet.
      *
      * @param array<string, mixed> $planet
      * @return array<int, list<array{pinId: string, label: string}>>
@@ -294,12 +296,11 @@ class PiLogisticsCalculator
     {
         $launchpadsByTypeId = [];
         foreach ($planet['pins'] ?? [] as $pin) {
-            $category = $pin['category'] ?? '';
-            if ($category !== 'launchpad' && $category !== 'storage') {
+            if (($pin['category'] ?? '') !== 'launchpad') {
                 continue;
             }
             $pinId = (string)$pin['pin_id'];
-            $label = sprintf('%s %s', $category === 'launchpad' ? 'Launchpad' : 'Lager', PiPinDesignator::fromPinId($pinId));
+            $label = 'Launchpad ' . PiPinDesignator::fromPinId($pinId);
             foreach ($pin['supplied_inputs'] ?? [] as $suppliedInput) {
                 $launchpadsByTypeId[(int)$suppliedInput['material_id']][$pinId] = ['pinId' => $pinId, 'label' => $label];
             }

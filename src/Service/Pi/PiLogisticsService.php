@@ -44,7 +44,7 @@ class PiLogisticsService
             }
         }
 
-        $result = $this->calculator->calculate($characters, $this->_loadCommodities(), $this->_loadStock($user));
+        $result = $this->calculator->calculate($characters, $this->_loadCommodities(), $this->_loadStock($user), true);
         $result['oldestSync'] = $oldestSync?->format(\DateTimeInterface::ATOM);
 
         return $result;

@@ -107,7 +107,7 @@ class PiLogisticsCalculatorTest extends TestCase
         $this->assertEqualsWithDelta(40.0, $flow['nodes'][0]['producedAtCapacityPerHour'], 0.001);
     }
 
-    public function testImportsAreSharedWhenOtherPlanetsProduceTooLittle(): void
+    public function testMaterialsFedByLaunchpadAreHauledInFull(): void
     {
         $characters = $this->_characters();
         $factoryPins = &$characters[1]['planets'][0]['pins'];
@@ -116,21 +116,42 @@ class PiLogisticsCalculatorTest extends TestCase
         }
         unset($factoryPins);
 
-        $result = (new PiLogisticsCalculator())->calculate($characters, self::COMMODITIES, []);
+        $result = (new PiLogisticsCalculator())->calculate($characters, self::COMMODITIES, [], true);
 
         $nodesByName = [];
         foreach ($result['flow']['nodes'] as $node) {
             $nodesByName[$node['name']] = $node;
         }
 
-        // 80 Precious Metals for four factories that could use 160
-        $this->assertEqualsWithDelta(80.0, $nodesByName['Precious Metals']['consumedPerHour'], 0.001);
-        $this->assertEqualsWithDelta(160.0, $nodesByName['Precious Metals']['consumedAtCapacityPerHour'], 0.001);
-        $this->assertEqualsWithDelta(10.0, $nodesByName['Biocells']['producedPerHour'], 0.001);
+        // Four factories need 160 Precious Metals, the rest of the 80 produced comes from stock
+        $this->assertEqualsWithDelta(160.0, $nodesByName['Precious Metals']['consumedPerHour'], 0.001);
+        $this->assertEqualsWithDelta(20.0, $nodesByName['Biocells']['producedPerHour'], 0.001);
+        $this->assertSame(['Biofuels', 'Precious Metals'], array_column($result['destinations'][0]['deliveries'], 'name'));
+        $this->assertEqualsWithDelta(160.0, $result['destinations'][0]['deliveries'][1]['perHour'], 0.001);
+    }
 
-        // Nobody produces Biofuels, it comes from stock for what the factories can run
-        $this->assertEqualsWithDelta(80.0, $nodesByName['Biofuels']['consumedPerHour'], 0.001);
-        $this->assertEqualsWithDelta(80.0, $result['destinations'][0]['deliveries'][1]['perHour'], 0.001);
+    public function testPlanetsMakingTheirOwnInputsDoNotImport(): void
+    {
+        $planet = $this->_planet(3, 'Self Contained', [
+            ['pin_id' => '5', 'category' => 'extractor', 'extractor_info' => ['product_type_id' => self::NOBLE_METALS, 'cycle_time' => 1800, 'qty_per_cycle' => 1500]],
+            $this->_factory('1', 1800, [[self::NOBLE_METALS, 3000]], [[self::PRECIOUS_METALS, 20]]),
+            $this->_factory('2', 3600, [[self::PRECIOUS_METALS, 40]], [[self::BIOCELLS, 5]]),
+            ['pin_id' => '9', 'category' => 'storage', 'supplied_inputs' => [['material_id' => self::PRECIOUS_METALS, 'quantity' => 40]]],
+            // Own product routed through a launchpad stays on the planet
+            ['pin_id' => '8', 'category' => 'launchpad', 'supplied_inputs' => [['material_id' => self::PRECIOUS_METALS, 'quantity' => 40]]],
+        ]);
+        $characters = $this->_characters();
+        $characters[] = ['characterId' => 3, 'characterName' => 'Alt', 'planets' => [$planet]];
+
+        $result = (new PiLogisticsCalculator())->calculate($characters, self::COMMODITIES, [], true);
+
+        // Extractor gives 20 Precious Metals per hour, so the factory runs at half and nothing is hauled there
+        $this->assertSame(['Factory Planet'], array_column($result['destinations'], 'planetName'));
+        foreach ($result['flow']['nodes'] as $node) {
+            if ($node['name'] === 'Biocells') {
+                $this->assertEqualsWithDelta(7.5, $node['producedPerHour'], 0.001);
+            }
+        }
     }
 
     private function _characters(): array

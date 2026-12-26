@@ -106,6 +106,15 @@ function countLabel(count: number, singular: string, plural: string): string {
     return `${count} ${count === 1 ? singular : plural}`;
 }
 
+// Cargo volume of the deliveries for one interval in m3
+function deliveryVolume(deliveries: Delivery[], intervalHours: number): number {
+    let volume = 0;
+    for (const delivery of deliveries) {
+        volume += Math.round(delivery.perHour * intervalHours) * delivery.volume;
+    }
+    return volume;
+}
+
 function planetLabel(planet: PlanetReference): string {
     return `${planet.planetName} (${planet.characterName})`;
 }
@@ -209,7 +218,7 @@ export default function PILogisticsOverview({ logisticsUrl, getTypeIconUrl }: PI
         <div className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-4 bg-eve-card border border-eve-border rounded-lg p-4">
                 <p className="text-sm text-eve-muted m-0 max-w-3xl">
-                    Abgeleitet aus den Fabriken und Routen deiner Planeten. Fabriken laufen nur so weit, wie Extraktoren, eigene Fabriken und Überschüsse anderer Planeten sie versorgen; was niemand herstellt, kommt aus dem Lager. Rohstoffe (P0) werden auf dem Planeten verarbeitet und fehlen hier.
+                    Abgeleitet aus den Fabriken und Routen deiner Planeten. Als Lieferung zählt, was ein Launchpad an Fabriken weitergibt und der Planet nicht selbst herstellt; diese Fabriken laufen voll. Alle anderen Fabriken laufen nur so weit, wie Extraktoren und eigene Fabriken sie versorgen. Rohstoffe (P0) werden auf dem Planeten verarbeitet und fehlen hier.
                     {data.oldestSync && <> Ältester PI-Sync: {new Date(data.oldestSync).toLocaleString('de-DE')}.</>}
                 </p>
                 <div className="flex flex-wrap items-center gap-4 text-sm">
@@ -306,9 +315,9 @@ export function DestinationList({ destinations, materialsByTypeId, intervalHours
             </div>
             {characterGroups.map((group) => {
                 const isCollapsed = collapsed.isCollapsed(group.key);
-                let deliveryCount = 0;
+                let volume = 0;
                 for (const destination of group.destinations) {
-                    deliveryCount += destination.deliveries.length;
+                    volume += deliveryVolume(destination.deliveries, intervalHours);
                 }
                 return (
                     <div key={group.key} className="bg-eve-card border border-eve-border rounded-lg overflow-hidden">
@@ -320,7 +329,8 @@ export function DestinationList({ destinations, materialsByTypeId, intervalHours
                         >
                             <span className="text-lg font-bold text-white">{group.characterName}</span>
                             <span className="flex items-center gap-4 text-xs text-eve-muted">
-                                <span>{countLabel(group.destinations.length, 'Planet', 'Planeten')} · {countLabel(deliveryCount, 'Lieferung', 'Lieferungen')}</span>
+                                <span>{countLabel(group.destinations.length, 'Planet', 'Planeten')}</span>
+                                <span className="font-mono text-slate-200" title="Frachtvolumen aller Lieferungen für das gewählte Intervall">{formatThousands(Math.round(volume))} m³</span>
                                 <span>{isCollapsed ? '▶' : '▼'}</span>
                             </span>
                         </button>
@@ -379,6 +389,7 @@ function DestinationPlanet({ destination, isCollapsed, onToggle, materialsByType
                 </span>
                 <span className="flex items-center gap-4 text-xs text-eve-muted">
                     <span>{countLabel(launchpadGroups.length, 'Launchpad', 'Launchpads')} · {countLabel(destination.deliveries.length, 'Material', 'Materialien')}</span>
+                    <span className="font-mono text-slate-200" title="Frachtvolumen für das gewählte Intervall">{formatThousands(Math.round(deliveryVolume(destination.deliveries, intervalHours)))} m³</span>
                     <span>{isCollapsed ? '▶' : '▼'}</span>
                 </span>
             </button>
@@ -409,10 +420,7 @@ interface LaunchpadTileProps {
 }
 
 function LaunchpadTile({ title, deliveries, materialsByTypeId, intervalHours, getTypeIconUrl }: LaunchpadTileProps) {
-    let volume = 0;
-    for (const delivery of deliveries) {
-        volume += Math.round(delivery.perHour * intervalHours) * delivery.volume;
-    }
+    const volume = deliveryVolume(deliveries, intervalHours);
     const exceedsCapacity = title.startsWith('Launchpad ') && volume > LAUNCHPAD_CAPACITY;
 
     return (
