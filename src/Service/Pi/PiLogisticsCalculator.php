@@ -282,17 +282,19 @@ class PiLogisticsCalculator
             'capacityProducedRates' => $capacityProducedRates,
             'capacityConsumedRates' => $capacityConsumedRates,
             'edgeRates' => $edgeRates,
-            'launchpadsByTypeId' => $this->_mapImportLaunchpads($planet),
+            'launchpadsByTypeId' => $this->_mapLaunchpads($planet, 'supplied_inputs'),
+            'outputLaunchpadsByTypeId' => $this->_mapLaunchpads($planet, 'received_outputs'),
         ];
     }
 
     /**
-     * Launchpads that feed factories, keyed by the material they hand out. Storages only buffer on the planet.
+     * Launchpads keyed by the material they hand to factories (supplied_inputs) or receive from them (received_outputs).
+     * Storages only buffer on the planet.
      *
      * @param array<string, mixed> $planet
      * @return array<int, list<array{pinId: string, label: string}>>
      */
-    private function _mapImportLaunchpads(array $planet): array
+    private function _mapLaunchpads(array $planet, string $routeKey): array
     {
         $launchpadsByTypeId = [];
         foreach ($planet['pins'] ?? [] as $pin) {
@@ -301,8 +303,8 @@ class PiLogisticsCalculator
             }
             $pinId = (string)$pin['pin_id'];
             $label = 'Launchpad ' . PiPinDesignator::fromPinId($pinId);
-            foreach ($pin['supplied_inputs'] ?? [] as $suppliedInput) {
-                $launchpadsByTypeId[(int)$suppliedInput['material_id']][$pinId] = ['pinId' => $pinId, 'label' => $label];
+            foreach ($pin[$routeKey] ?? [] as $route) {
+                $launchpadsByTypeId[(int)$route['material_id']][$pinId] = ['pinId' => $pinId, 'label' => $label];
             }
         }
 
@@ -386,6 +388,8 @@ class PiLogisticsCalculator
                     'name' => $commoditiesByTypeId[$typeId]['name'] ?? (string)$typeId,
                     'tier' => $commoditiesByTypeId[$typeId]['tier'] ?? 0,
                     'perHour' => $rate,
+                    'volume' => $commoditiesByTypeId[$typeId]['volume'] ?? 0.0,
+                    'launchpads' => $flow['outputLaunchpadsByTypeId'][$typeId] ?? [],
                 ];
             }
 

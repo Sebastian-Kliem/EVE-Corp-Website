@@ -154,6 +154,17 @@ class PiLogisticsCalculatorTest extends TestCase
         }
     }
 
+    public function testProductsCarryTheLaunchpadsTheyAreRoutedTo(): void
+    {
+        $characters = $this->_characters();
+        $characters[1]['planets'][0]['pins'][1]['received_outputs'] = [['material_id' => self::BIOCELLS, 'quantity' => 5]];
+
+        $products = (new PiLogisticsCalculator())->calculate($characters, self::COMMODITIES, [], true)['destinations'][0]['products'];
+
+        $this->assertSame('Launchpad 7A-CHW', $products[0]['launchpads'][0]['label']);
+        $this->assertSame(0.75, $products[0]['volume']);
+    }
+
     private function _characters(): array
     {
         $extractorPlanet = $this->_planet(1, 'Extractor Planet', [

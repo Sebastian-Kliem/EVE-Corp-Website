@@ -54,6 +54,8 @@ interface Product {
     name: string;
     tier: number;
     perHour: number;
+    volume: number;
+    launchpads: LaunchpadReference[];
 }
 
 export interface Destination extends PlanetReference {
@@ -78,6 +80,8 @@ const LOGISTICS_VIEWS: LogisticsView[] = ['destinations', 'materials', 'flow'];
 
 // Capacity of a launchpad in m3
 const LAUNCHPAD_CAPACITY = 10000;
+// PI factories above P1 run hourly cycles
+const FIRST_RUN_HOURS = 1;
 const INTERVAL_STORAGE_KEY = 'pi_logistics_interval_days';
 const VIEW_STORAGE_KEY = 'pi_logistics_view';
 const DEFAULT_INTERVAL_DAYS = 7;
@@ -106,13 +110,21 @@ function countLabel(count: number, singular: string, plural: string): string {
     return `${count} ${count === 1 ? singular : plural}`;
 }
 
-// Cargo volume of the deliveries for one interval in m3
-function deliveryVolume(deliveries: Delivery[], intervalHours: number): number {
+function deliveryAmount(delivery: Delivery, hours: number): number {
+    return Math.floor(delivery.perHour * hours);
+}
+
+// Cargo volume of the deliveries for the given hours in m3
+function deliveryVolume(deliveries: Delivery[], hours: number): number {
     let volume = 0;
     for (const delivery of deliveries) {
-        volume += Math.round(delivery.perHour * intervalHours) * delivery.volume;
+        volume += deliveryAmount(delivery, hours) * delivery.volume;
     }
     return volume;
+}
+
+function formatDays(hours: number): string {
+    return (hours / 24).toLocaleString('de-DE', { maximumFractionDigits: 1 });
 }
 
 function planetLabel(planet: PlanetReference): string {
@@ -143,6 +155,63 @@ function groupByLaunchpad(deliveries: Delivery[], unassignedLabel = 'Kein Launch
     }
     groups.sort((first, second) => first.label.localeCompare(second.label));
     return groups;
+}
+
+interface LaunchpadPlan {
+    label: string;
+    deliveries: LaunchpadDelivery[];
+    hasCapacityLimit: boolean;
+    inputVolumePerHour: number;
+    // Products routed into this pad
+    outputVolumePerHour: number;
+    // Room kept free for the first production run
+    reservedVolume: number;
+    coveredHours: number;
+    volume: number;
+}
+
+/**
+ * Deliveries per launchpad for the interval, shortened when they would not fit into the pad.
+ * The pad is fullest right after the delivery, so only the first run's products need room;
+ * when products take up more space than the inputs they use, the pad fills up over time instead.
+ */
+function planLaunchpads(destination: Destination, intervalHours: number, unassignedLabel?: string): LaunchpadPlan[] {
+    const plans: LaunchpadPlan[] = [];
+    for (const group of groupByLaunchpad(destination.deliveries, unassignedLabel)) {
+        const hasCapacityLimit = group.label.startsWith('Launchpad ');
+        let inputVolumePerHour = 0;
+        for (const delivery of group.deliveries) {
+            inputVolumePerHour += delivery.perHour * delivery.volume;
+        }
+        let outputVolumePerHour = 0;
+        for (const product of destination.products) {
+            if (product.launchpads.some((launchpad) => launchpad.label === group.label)) {
+                outputVolumePerHour += product.perHour * product.volume / product.launchpads.length;
+            }
+        }
+        const reservedVolume = outputVolumePerHour * FIRST_RUN_HOURS;
+        let coveredHours = intervalHours;
+        if (hasCapacityLimit && inputVolumePerHour > 0) {
+            coveredHours = Math.min(coveredHours, (LAUNCHPAD_CAPACITY - reservedVolume) / inputVolumePerHour);
+        }
+        if (hasCapacityLimit && outputVolumePerHour > inputVolumePerHour) {
+            coveredHours = Math.min(coveredHours, LAUNCHPAD_CAPACITY / outputVolumePerHour);
+        }
+        plans.push({ ...group, hasCapacityLimit, inputVolumePerHour, outputVolumePerHour, reservedVolume, coveredHours, volume: deliveryVolume(group.deliveries, coveredHours) });
+    }
+    return plans;
+}
+
+function plannedVolume(plans: LaunchpadPlan[]): number {
+    let volume = 0;
+    for (const plan of plans) {
+        volume += plan.volume;
+    }
+    return volume;
+}
+
+function isShortened(plan: LaunchpadPlan, intervalHours: number): boolean {
+    return plan.coveredHours < intervalHours - 0.01;
 }
 
 export default function PILogisticsOverview({ logisticsUrl, getTypeIconUrl }: PILogisticsOverviewProps) {
@@ -218,7 +287,7 @@ export default function PILogisticsOverview({ logisticsUrl, getTypeIconUrl }: PI
         <div className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-4 bg-eve-card border border-eve-border rounded-lg p-4">
                 <p className="text-sm text-eve-muted m-0 max-w-3xl">
-                    Abgeleitet aus den Fabriken und Routen deiner Planeten. Als Lieferung zählt, was ein Launchpad an Fabriken weitergibt und der Planet nicht selbst herstellt; diese Fabriken laufen voll. Alle anderen Fabriken laufen nur so weit, wie Extraktoren und eigene Fabriken sie versorgen. Rohstoffe (P0) werden auf dem Planeten verarbeitet und fehlen hier.
+                    Abgeleitet aus den Fabriken und Routen deiner Planeten. Als Lieferung zählt, was ein Launchpad an Fabriken weitergibt und der Planet nicht selbst herstellt; diese Fabriken laufen voll. Alle anderen Fabriken laufen nur so weit, wie Extraktoren und eigene Fabriken sie versorgen. Rohstoffe (P0) werden auf dem Planeten verarbeitet und fehlen hier. Die Lieferung wird so begrenzt, dass sie samt dem ersten Produktionslauf in ein Launchpad (10.000 m³) passt.
                     {data.oldestSync && <> Ältester PI-Sync: {new Date(data.oldestSync).toLocaleString('de-DE')}.</>}
                 </p>
                 <div className="flex flex-wrap items-center gap-4 text-sm">
@@ -317,7 +386,7 @@ export function DestinationList({ destinations, materialsByTypeId, intervalHours
                 const isCollapsed = collapsed.isCollapsed(group.key);
                 let volume = 0;
                 for (const destination of group.destinations) {
-                    volume += deliveryVolume(destination.deliveries, intervalHours);
+                    volume += plannedVolume(planLaunchpads(destination, intervalHours, unassignedLabel));
                 }
                 return (
                     <div key={group.key} className="bg-eve-card border border-eve-border rounded-lg overflow-hidden">
@@ -368,7 +437,11 @@ interface DestinationPlanetProps {
 }
 
 function DestinationPlanet({ destination, isCollapsed, onToggle, materialsByTypeId, intervalHours, getTypeIconUrl, unassignedLabel }: DestinationPlanetProps) {
-    const launchpadGroups = groupByLaunchpad(destination.deliveries, unassignedLabel);
+    const launchpadPlans = planLaunchpads(destination, intervalHours, unassignedLabel);
+    let shortestHours = intervalHours;
+    for (const plan of launchpadPlans) {
+        shortestHours = Math.min(shortestHours, plan.coveredHours);
+    }
     return (
         <div className="rounded-md border border-white/10 bg-black/20 overflow-hidden">
             <button
@@ -388,18 +461,20 @@ function DestinationPlanet({ destination, isCollapsed, onToggle, materialsByType
                     ))}
                 </span>
                 <span className="flex items-center gap-4 text-xs text-eve-muted">
-                    <span>{countLabel(launchpadGroups.length, 'Launchpad', 'Launchpads')} · {countLabel(destination.deliveries.length, 'Material', 'Materialien')}</span>
-                    <span className="font-mono text-slate-200" title="Frachtvolumen für das gewählte Intervall">{formatThousands(Math.round(deliveryVolume(destination.deliveries, intervalHours)))} m³</span>
+                    <span>{countLabel(launchpadPlans.length, 'Launchpad', 'Launchpads')} · {countLabel(destination.deliveries.length, 'Material', 'Materialien')}</span>
+                    {shortestHours < intervalHours - 0.01 && (
+                        <span className="text-amber-300" title="Mindestens ein Launchpad fasst nicht genug für das gewählte Intervall">reicht {formatDays(shortestHours)} Tage</span>
+                    )}
+                    <span className="font-mono text-slate-200" title="Frachtvolumen, begrenzt auf den Platz in den Launchpads">{formatThousands(Math.round(plannedVolume(launchpadPlans)))} m³</span>
                     <span>{isCollapsed ? '▶' : '▼'}</span>
                 </span>
             </button>
             {!isCollapsed && (
                 <div className="p-3 flex flex-col gap-3">
-                    {launchpadGroups.map((group) => (
+                    {launchpadPlans.map((plan) => (
                         <LaunchpadTile
-                            key={group.label}
-                            title={group.label}
-                            deliveries={group.deliveries}
+                            key={plan.label}
+                            plan={plan}
                             materialsByTypeId={materialsByTypeId}
                             intervalHours={intervalHours}
                             getTypeIconUrl={getTypeIconUrl}
@@ -412,23 +487,31 @@ function DestinationPlanet({ destination, isCollapsed, onToggle, materialsByType
 }
 
 interface LaunchpadTileProps {
-    title: string;
-    deliveries: LaunchpadDelivery[];
+    plan: LaunchpadPlan;
     materialsByTypeId: Record<number, Material>;
     intervalHours: number;
     getTypeIconUrl: (typeId: number) => string;
 }
 
-function LaunchpadTile({ title, deliveries, materialsByTypeId, intervalHours, getTypeIconUrl }: LaunchpadTileProps) {
-    const volume = deliveryVolume(deliveries, intervalHours);
-    const exceedsCapacity = title.startsWith('Launchpad ') && volume > LAUNCHPAD_CAPACITY;
+function LaunchpadTile({ plan, materialsByTypeId, intervalHours, getTypeIconUrl }: LaunchpadTileProps) {
+    const shortened = isShortened(plan, intervalHours);
+    const productsFillPad = plan.outputVolumePerHour > plan.inputVolumePerHour;
+    const capacityHint = [
+        `Launchpad fasst ${formatThousands(LAUNCHPAD_CAPACITY)} m³.`,
+        plan.reservedVolume > 0 && !productsFillPad ? `${formatThousands(Math.round(plan.reservedVolume))} m³ bleiben frei für den ersten Produktionslauf, danach leert sich das Pad schneller, als Produkte nachkommen.` : '',
+        productsFillPad ? 'Die Produkte brauchen mehr Platz als die verbrauchten Materialien, das Pad läuft mit der Zeit voll.' : '',
+        shortened ? `Für ${formatDays(intervalHours)} Tage reicht der Platz nicht, die Lieferung deckt ${formatDays(plan.coveredHours)} Tage.` : '',
+    ].filter(Boolean).join('\n');
 
     return (
         <div className="rounded-md border border-white/10 bg-black/20 overflow-hidden min-w-0">
             <div className="flex justify-between items-center gap-3 px-3 py-2 border-b border-white/5">
-                <span className="font-mono text-sm text-eve-primary min-w-0">{title}</span>
-                <span className={`text-xs font-mono whitespace-nowrap ${exceedsCapacity ? 'text-rose-300' : 'text-eve-muted'}`} title="Volumen der Lieferung für das gewählte Intervall">
-                    {formatThousands(Math.round(volume))} m³{exceedsCapacity && ' (über 10.000)'}
+                <span className="font-mono text-sm text-eve-primary min-w-0">{plan.label}</span>
+                <span className="flex items-center gap-3 text-xs whitespace-nowrap">
+                    {shortened && <span className="text-amber-300" title={capacityHint}>reicht {formatDays(plan.coveredHours)} Tage</span>}
+                    <span className="font-mono text-eve-muted" title={plan.hasCapacityLimit ? capacityHint : 'Volumen der Lieferung für das gewählte Intervall'}>
+                        {formatThousands(Math.round(plan.volume))}{plan.hasCapacityLimit && ` / ${formatThousands(LAUNCHPAD_CAPACITY)}`} m³
+                    </span>
                 </span>
             </div>
             <table className="w-full text-sm table-fixed">
@@ -447,8 +530,8 @@ function LaunchpadTile({ title, deliveries, materialsByTypeId, intervalHours, ge
                     </tr>
                 </thead>
                 <tbody>
-                    {deliveries.map((delivery) => {
-                        const deliveryAmount = Math.round(delivery.perHour * intervalHours);
+                    {plan.deliveries.map((delivery) => {
+                        const amount = deliveryAmount(delivery, plan.coveredHours);
                         const material = materialsByTypeId[delivery.typeId];
                         return (
                             <tr key={delivery.typeId} className="border-t border-white/5" title={material ? sourceTooltip(material) : ''}>
@@ -465,8 +548,8 @@ function LaunchpadTile({ title, deliveries, materialsByTypeId, intervalHours, ge
                                     </span>
                                 </td>
                                 <td className="px-1 py-1.5 text-right font-mono text-slate-300">{formatRate(delivery.perHour, 24)}</td>
-                                <td className="px-1 py-1.5 text-right font-mono text-white">{formatThousands(deliveryAmount)}</td>
-                                <td className={`px-3 py-1.5 text-right font-mono ${delivery.stock >= deliveryAmount ? 'text-emerald-300' : 'text-rose-300'}`}>
+                                <td className="px-1 py-1.5 text-right font-mono text-white">{formatThousands(amount)}</td>
+                                <td className={`px-3 py-1.5 text-right font-mono ${delivery.stock >= amount ? 'text-emerald-300' : 'text-rose-300'}`}>
                                     {formatThousands(delivery.stock)}
                                 </td>
                             </tr>
