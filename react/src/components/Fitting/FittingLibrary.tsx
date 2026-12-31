@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import FittingDetailPanel, { FittingDetailEndpoints } from './FittingDetailPanel';
 import FittingEditorModal from './FittingEditorModal';
 import {
@@ -109,6 +109,12 @@ export default function FittingLibrary({ initialLibrary, canManageCorpFlag, init
     }, [library, searchQuery, selectedTags, filterUserId, filterCharacterId, relationMode, onlyCorp, onlyFlyableByMe, characterUserIds]);
 
     const selectedFitting = library.fittings.find((fitting) => fitting.id === selectedFittingId) ?? null;
+    const detailScrollRef = useRef<HTMLDivElement>(null);
+
+    // Reset detail panel scroll position when another fit is selected.
+    useEffect(() => {
+        detailScrollRef.current?.scrollTo({ top: 0 });
+    }, [selectedFittingId]);
     const filterCharacters = library.characters.filter((character) => filterUserId === 0 || character.userId === filterUserId);
     const hasActiveFilter =
         searchQuery !== '' || selectedTags.length > 0 || filterUserId !== 0 || filterCharacterId !== 0 || onlyCorp || onlyFlyableByMe;
@@ -325,7 +331,7 @@ export default function FittingLibrary({ initialLibrary, canManageCorpFlag, init
                     )}
                 </div>
 
-                <div className="xl:sticky xl:top-4">
+                <div ref={detailScrollRef} className="xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto">
                     {selectedFitting ? (
                         <FittingDetailPanel
                             fitting={selectedFitting}
